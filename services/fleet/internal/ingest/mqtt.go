@@ -2,19 +2,26 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/alarms"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/fleet"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/telemetry"
 )
 
-// Subscriber connects to the broker and feeds robot messages into the fleet store.
+// FaultTopic carries demo fault injections from the server to the simulator.
+const FaultTopic = "fleet/" + telemetry.Site + "/sim/faults"
+
+// Subscriber connects to the broker and feeds robot messages into the fleet store and the
+// alarm engine.
 type Subscriber struct {
 	client mqtt.Client
 	store  *fleet.Store
+	engine *alarms.Engine
 	stats  *Stats
 	log    *slog.Logger
 }
@@ -22,8 +29,8 @@ type Subscriber struct {
 // Connect starts connecting in the background and keeps retrying, so the server can start
 // before the broker is up. Subscriptions are (re)made in the on-connect handler, because a
 // reconnect starts a fresh session with no subscriptions.
-func Connect(brokerURL string, store *fleet.Store, stats *Stats, log *slog.Logger) *Subscriber {
-	s := &Subscriber{store: store, stats: stats, log: log}
+func Connect(brokerURL string, store *fleet.Store, engine *alarms.Engine, stats *Stats, log *slog.Logger) *Subscriber {
+	s := &Subscriber{store: store, engine: engine, stats: stats, log: log}
 	opts := mqtt.NewClientOptions().
 		AddBroker(brokerURL).
 		SetClientID("fleet-server").
@@ -57,7 +64,10 @@ func (s *Subscriber) onTelemetry(_ mqtt.Client, m mqtt.Message) {
 		return
 	}
 	now := time.Now()
-	s.store.ApplyTelemetry(t, now)
+	if !s.store.ApplyTelemetry(t, now) {
+		return // older than what we have (MQTT QoS 0 can reorder after a reconnect)
+	}
+	s.engine.OnTelemetry(t, now)
 	if s.stats.Record(t.RobotID, now, time.UnixMilli(t.T)) {
 		s.log.Info("first telemetry from robot", "robot", t.RobotID, "model", t.Model, "state", t.State,
 			"x", t.Pose.X, "y", t.Pose.Y, "soc", t.Battery.SOC)
@@ -73,9 +83,20 @@ func (s *Subscriber) onStatus(_ mqtt.Client, m mqtt.Message) {
 		return
 	}
 	s.store.SetOnline(st.RobotID, st.Status == "online")
+	s.engine.OnStatus(st.RobotID, st.Status == "online", time.Now())
 	if st.Status == "offline" {
 		s.log.Warn("robot offline", "robot", st.RobotID, "retained", m.Retained())
 	}
+}
+
+// PublishFault sends a (validated) fault request to the simulator. QoS 1 so it isn't lost,
+// not retained so a restarted simulator doesn't replay an old fault.
+func (s *Subscriber) PublishFault(payload []byte) error {
+	tok := s.client.Publish(FaultTopic, 1, false, payload)
+	if !tok.WaitTimeout(2 * time.Second) {
+		return fmt.Errorf("publish fault: timed out")
+	}
+	return tok.Error()
 }
 
 // Connected reports whether the broker connection is currently up.
