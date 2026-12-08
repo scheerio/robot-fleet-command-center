@@ -58,5 +58,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm format:check
+      - name: Generated contract types are up to date
+        run: pnpm --filter web gen:contracts && git diff --exit-code -- apps/web/src/contracts
       - run: pnpm test
       - run: pnpm build

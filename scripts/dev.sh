@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ROBOTS="${ROBOTS:-1}"
+ROBOTS="${ROBOTS:-30}"
 
 # Fresh clone: install the web dependencies once. (uv installs Python deps on first run, and
 # `go run` downloads Go modules, so those need no step here.)

@@ -1,5 +1,5 @@
 # One entry point for all three languages. `make help` lists the targets.
-.PHONY: help dev down test lint fmt test-go test-py test-web lint-go lint-py lint-web
+.PHONY: help dev down test lint fmt contracts test-go test-py test-web lint-go lint-py lint-web
 
 help:
 	@echo "make dev    start infra + fleet server + simulator + web (Ctrl-C stops)"
@@ -7,6 +7,7 @@ help:
 	@echo "make test   run Go, Python and web tests"
 	@echo "make lint   run every linter and type checker"
 	@echo "make fmt    format all code"
+	@echo "make contracts  regenerate TypeScript types from contracts/schemas"
 
 dev:
 	./scripts/dev.sh
@@ -36,6 +37,11 @@ lint-py:
 
 lint-web:
 	pnpm lint && pnpm typecheck && pnpm format:check
+	@# Generated TypeScript types must match contracts/schemas.
+	pnpm --filter web gen:contracts >/dev/null && git diff --exit-code -- apps/web/src/contracts
+
+contracts:
+	pnpm --filter web gen:contracts
 
 fmt:
 	cd services/fleet && gofmt -w .
