@@ -1,0 +1,133 @@
+import { useEffect, useRef } from 'react';
+import { poseAt } from '../fleet/interp';
+import { displayState } from '../fleet/states';
+import type { FleetStore } from '../fleet/store';
+import { SITE } from '../site';
+import { drawFloor, drawPath, drawRobot, fitView, toFloor, type View } from './draw';
+
+interface Props {
+  store: FleetStore;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+}
+
+/** Clicks within this distance of a robot select it. */
+const HIT_RADIUS_M = 1.0;
+
+/**
+ * The live floor map, drawn on a <canvas> every animation frame straight from the store (no
+ * React re-render per frame). The static floor is drawn once into an offscreen canvas and copied
+ * each frame, so a frame only costs the robots.
+ */
+export function FloorMap({ store, selectedId, onSelect }: Props) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const viewRef = useRef<View | null>(null);
+  const selectedRef = useRef(selectedId);
+  // Last drawn positions, for click hit-testing.
+  const drawnRef = useRef<Array<{ id: string; x: number; y: number }>>([]);
+
+  useEffect(() => {
+    selectedRef.current = selectedId;
+  }, [selectedId]);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const canvas = canvasRef.current;
+    if (!wrap || !canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let floor: HTMLCanvasElement | null = null;
+    let dpr = 1;
+
+    const resize = () => {
+      dpr = window.devicePixelRatio || 1;
+      const { width, height } = wrap.getBoundingClientRect();
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      const view = fitView(SITE, width, height);
+      viewRef.current = view;
+      floor = document.createElement('canvas');
+      floor.width = canvas.width;
+      floor.height = canvas.height;
+      const fctx = floor.getContext('2d')!;
+      fctx.scale(dpr, dpr);
+      drawFloor(fctx, SITE, view);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(wrap);
+    resize();
+
+    let raf = 0;
+    const frame = () => {
+      raf = requestAnimationFrame(frame);
+      const view = viewRef.current;
+      if (!view || !floor) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(floor, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const t = store.renderTime(Date.now());
+      const drawn: Array<{ id: string; x: number; y: number }> = [];
+      const robots = [];
+      for (const [id, track] of store.tracks) {
+        const pose = poseAt(track.samples, t);
+        if (!pose) continue;
+        drawn.push({ id, x: pose.x, y: pose.y });
+        robots.push({
+          id,
+          model: track.view.telemetry.model,
+          state: displayState(track.view),
+          x: pose.x,
+          y: pose.y,
+          theta: pose.theta,
+          selected: id === selectedRef.current,
+          path: track.view.telemetry.path,
+        });
+      }
+      // Route first, so robots draw on top of it.
+      const sel = robots.find((r) => r.selected);
+      if (sel) drawPath(ctx, view, sel, sel.path);
+      for (const r of robots) drawRobot(ctx, view, r);
+      drawnRef.current = drawn;
+    };
+    raf = requestAnimationFrame(frame);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
+  }, [store]);
+
+  const robotAt = (clientX: number, clientY: number): string | null => {
+    const view = viewRef.current;
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!view || !rect) return null;
+    const [fx, fy] = toFloor(view, clientX - rect.left, clientY - rect.top);
+    let best: string | null = null;
+    let bestD = HIT_RADIUS_M;
+    for (const p of drawnRef.current) {
+      const d = Math.hypot(p.x - fx, p.y - fy);
+      if (d < bestD) [best, bestD] = [p.id, d];
+    }
+    return best;
+  };
+
+  return (
+    <div ref={wrapRef} className="relative h-full min-h-0 w-full">
+      <canvas
+        ref={canvasRef}
+        role="img"
+        aria-label={`Floor map of ${SITE.name} showing live robot positions. Use the fleet table to select a robot with the keyboard.`}
+        className="absolute inset-0"
+        onClick={(e) => onSelect(robotAt(e.clientX, e.clientY))}
+        onMouseMove={(e) => {
+          e.currentTarget.style.cursor = robotAt(e.clientX, e.clientY) ? 'pointer' : 'default';
+        }}
+      />
+    </div>
+  );
+}

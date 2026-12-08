@@ -1,52 +1,47 @@
 import { useEffect, useState } from 'react';
-import { describe, type Connection, type ServerStatus } from './status';
+import { toRow } from './fleet/rows';
+import { useFleet } from './fleet/useFleet';
+import { FloorMap } from './map/FloorMap';
+import { FleetTable } from './ui/FleetTable';
+import { RobotPanel } from './ui/RobotPanel';
+import { TopBar } from './ui/TopBar';
 
-const POLL_MS = 2000;
-
-/** M0 placeholder: proves the browser → Go server → MQTT → simulator chain works end to end. */
 export default function App() {
-  const [conn, setConn] = useState<Connection>({ kind: 'connecting' });
-  const [now, setNow] = useState(() => Date.now());
+  const { store, connection, uiVersion, now } = useFleet();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    async function poll() {
-      try {
-        const res = await fetch('/api/status');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const status = (await res.json()) as ServerStatus;
-        if (!cancelled) setConn({ kind: 'up', status });
-      } catch (err) {
-        if (!cancelled) {
-          setConn({ kind: 'down', error: err instanceof Error ? err.message : String(err) });
-        }
-      }
-      if (!cancelled) setNow(Date.now());
-    }
-    void poll();
-    const id = window.setInterval(poll, POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
+    if (!selectedId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedId(null);
     };
-  }, []);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedId]);
 
-  const healthy =
-    conn.kind === 'up' && conn.status.mqtt === 'connected' && conn.status.robotsSeen > 0;
+  // Recomputed whenever uiVersion ticks (a few times a second); `uiVersion` is what makes this
+  // component re-render, the data itself lives in the store.
+  void uiVersion;
+  const rows = [...store.tracks.values()].map(toRow);
+  const selected = selectedId ? store.tracks.get(selectedId) : undefined;
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-center gap-4 p-8 font-sans">
-      <h1 className="text-2xl font-semibold">Robot Fleet Command Center</h1>
-      <p className="text-muted">Site ATX-1 · Milestone 0: end-to-end check</p>
-      <p
-        role="status"
-        className="flex items-center gap-2 rounded-md border border-border bg-panel px-4 py-3 font-mono text-sm"
-      >
-        <span aria-hidden className={healthy ? 'text-ok' : 'text-warn'}>
-          ●
-        </span>
-        {describe(conn, now)}
-      </p>
-    </main>
+    <div className="flex h-screen flex-col font-sans">
+      <TopBar
+        rows={rows}
+        connection={connection}
+        latencyP50={store.latency.percentile(50)}
+        latencyP95={store.latency.percentile(95)}
+      />
+      <main className="grid min-h-0 flex-1 grid-cols-[1fr_440px]">
+        <FloorMap store={store} selectedId={selectedId} onSelect={setSelectedId} />
+        <aside className="flex min-h-0 flex-col border-l border-border bg-panel">
+          {selected && (
+            <RobotPanel track={selected} now={now} onClose={() => setSelectedId(null)} />
+          )}
+          <FleetTable rows={rows} selectedId={selectedId} onSelect={setSelectedId} />
+        </aside>
+      </main>
+    </div>
   );
 }

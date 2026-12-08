@@ -11,7 +11,7 @@ export default defineConfig([
   js.configs.recommended,
   tseslint.configs.recommended,
   {
-    files: ['*.config.{js,ts}', 'apps/web/vite.config.ts'],
+    files: ['*.config.{js,ts}', 'apps/web/vite.config.ts', 'apps/web/scripts/**/*.mjs'],
     languageOptions: { globals: globals.node },
   },
   {

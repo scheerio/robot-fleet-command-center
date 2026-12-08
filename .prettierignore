@@ -4,3 +4,5 @@ coverage
 services/
 sim/
 .data/
+apps/web/src/contracts/ws.ts
+apps/web/src/contracts/site.ts
