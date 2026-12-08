@@ -30,7 +30,7 @@ trap cleanup EXIT INT TERM
 # Each process's output is prefixed so the interleaved log stays readable.
 prefix() { sed -u "s/^/[$1] /"; }
 
-(cd services/fleet && go run ./cmd/fleet) 2>&1 | prefix fleet &
+(cd services/fleet && FLEET_DEMO="${FLEET_DEMO:-1}" go run ./cmd/fleet) 2>&1 | prefix fleet &
 (cd sim && uv run rfcc-sim --robots "$ROBOTS") 2>&1 | prefix sim &
 pnpm --filter web dev 2>&1 | prefix web &
 
