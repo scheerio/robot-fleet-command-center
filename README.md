@@ -4,8 +4,10 @@ A real-time operations console for a simulated fleet of warehouse robots: a live
 alerts and incidents, task dispatch with conflict rules, commands with an audit trail, and
 TimescaleDB-backed history and replay.
 
-> 🚧 In development. See [SPEC.md](SPEC.md) for the plan and [docs/JOURNAL.md](docs/JOURNAL.md)
-> for the build log.
+> 🚧 In development (Milestone 1 of 7 done). See [SPEC.md](SPEC.md) for the plan and
+> [docs/JOURNAL.md](docs/JOURNAL.md) for the build log.
+
+![The console: 30 robots on the ATX-1 floor, one humanoid selected with its route](docs/images/console-m1.png)
 
 **Stack:** Go · Python · React + TypeScript · PostgreSQL + TimescaleDB · MQTT (Mosquitto) · Docker
 
@@ -19,7 +21,7 @@ make dev     # TimescaleDB + Mosquitto in Docker, then the Go server, simulator 
 ```
 
 Open <http://localhost:5273>. `make test` and `make lint` check all three languages;
-`make down` stops the containers. Start more robots with `ROBOTS=5 make dev`.
+`make down` stops the containers. Change the fleet size with `ROBOTS=60 make dev` (default 30).
 
 | Part                 | Where            | Language                  |
 | -------------------- | ---------------- | ------------------------- |
