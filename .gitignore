@@ -1,0 +1,36 @@
+# env / secrets: .env.example is the only committed env file
+.env
+.env.*
+!.env.example
+
+# Node / web
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# Go
+/services/fleet/bin/
+*.test
+*.out
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# local data (Docker volumes, load-test output)
+.data/
+loadtest-results/
+
+# logs
+*.log
+
+# OS / editor
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
