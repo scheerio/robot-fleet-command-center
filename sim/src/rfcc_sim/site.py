@@ -44,7 +44,10 @@ class Site:
             (z["id"], tuple(z["rect"])) for z in data["zones"]
         ]
         self.stations = [Station(s["id"], s["kind"], s["x"], s["y"]) for s in data["stations"]]
-        self.access_points = [(a["x"], a["y"]) for a in data["access_points"]]
+        # id -> (x, y)
+        self.access_points: dict[str, tuple[float, float]] = {
+            a["id"]: (a["x"], a["y"]) for a in data["access_points"]
+        }
         blocked: set[Cell] = set()
         for rack in data["racks"]:
             x, y, w, h = rack["rect"]
@@ -80,8 +83,33 @@ class Site:
                 return zid
         return None
 
-    def nearest_ap_distance(self, x: float, y: float) -> float:
-        return min(math.dist((x, y), ap) for ap in self.access_points)
+    def nearest_ap_distance(self, x: float, y: float, down: frozenset[str] = frozenset()) -> float:
+        """Distance to the nearest working access point (inf if every one is down)."""
+        return min(
+            (math.dist((x, y), xy) for ap, xy in self.access_points.items() if ap not in down),
+            default=math.inf,
+        )
+
+    def ap_in_zone(self, zone: str) -> str | None:
+        return next(
+            (ap for ap, xy in self.access_points.items() if self.zone_at(*xy) == zone), None
+        )
+
+    @cached_property
+    def aisles(self) -> list[list[Cell]]:
+        """Cross-sections of the aisles between racks: vertical runs of free cells with a rack
+        directly below and above. Blocking one run blocks that aisle at that point."""
+        runs = []
+        for x, y0 in self.shelf_spots:
+            if (x, y0 - 1) not in self.blocked:
+                continue
+            run, y = [], y0
+            while self.passable((x, y)):
+                run.append((x, y))
+                y += 1
+            if (x, y) in self.blocked:
+                runs.append(run)
+        return runs
 
 
 def load_site(path: Path = DEFAULT_SITE) -> Site:

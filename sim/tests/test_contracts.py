@@ -2,13 +2,14 @@
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from rfcc_sim.fleet import Fleet
+from rfcc_sim.messages import Fault, FaultRequest
 from rfcc_sim.site import DEFAULT_SITE, load_site
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -34,6 +35,8 @@ def validator(name: str) -> Draft202012Validator:
         ("telemetry.schema.json", "telemetry.valid.json"),
         ("status.schema.json", "status.offline.json"),
         ("ws.schema.json", "ws.snapshot.json"),
+        ("fault.schema.json", "fault.ap.json"),
+        ("ack.schema.json", "ack.json"),
     ],
 )
 def test_fixtures_match_schemas(schema: str, fixture: str) -> None:
@@ -52,3 +55,13 @@ def test_simulated_telemetry_matches_schema() -> None:
             fleet.step(0.1)
         for r in fleet.robots:
             v.validate(json.loads(fleet.telemetry(r, second * 1000).model_dump_json()))
+
+
+def test_fault_requests_match_contract() -> None:
+    schema = json.loads((CONTRACTS / "schemas" / "fault.schema.json").read_text())
+    assert set(schema["properties"]["fault"]["enum"]) == set(get_args(Fault))
+    FaultRequest.model_validate_json((CONTRACTS / "fixtures" / "fault.ap.json").read_text())
+    for fault in get_args(Fault):
+        validator("fault.schema.json").validate(
+            json.loads(FaultRequest(fault=fault).model_dump_json(exclude_none=True))
+        )

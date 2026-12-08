@@ -41,12 +41,22 @@ def test_same_seed_same_run() -> None:
 
 @pytest.mark.slow
 def test_thirty_robots_never_collide_and_keep_working() -> None:
-    """Ten simulated minutes of the full fleet: no two robots closer than half a cell, and
-    every robot finishes errands (so traffic never locks up for good)."""
+    """Ten simulated minutes of the full fleet: no two robots closer than half a cell, every
+    robot finishes errands, and no robot waits long enough to raise a STUCK alarm (30 s
+    without progress while navigating). Normal traffic must never look like a fault."""
     fleet = Fleet(SITE, 24, 6, seed=1)
     closest = math.inf
-    for _ in range(600):
+    anchor: dict[str, tuple[float, float, int]] = {}  # id -> (x, y, second progress was made)
+    longest_wait = 0
+    for second in range(600):
         run(fleet, 1)
+        for r in fleet.robots:
+            last = anchor.get(r.id)
+            moved = last is None or math.hypot(r.x - last[0], r.y - last[1]) > 0.2
+            if r.state != "NAVIGATING" or last is None or moved:
+                anchor[r.id] = (r.x, r.y, second)
+            else:
+                longest_wait = max(longest_wait, second - last[2])
         for a, b in itertools.combinations(fleet.robots, 2):
             closest = min(closest, math.hypot(a.x - b.x, a.y - b.y))
         cells = [r.cell for r in fleet.robots]
@@ -54,6 +64,7 @@ def test_thirty_robots_never_collide_and_keep_working() -> None:
     assert closest >= 0.5 - 1e-6
     stuck = [r.id for r in fleet.robots if r.errands_done == 0 and r.state != "CHARGING"]
     assert not stuck, f"never finished an errand: {stuck}"
+    assert longest_wait < 30, f"a robot waited {longest_wait} s in normal traffic"
 
 
 def test_low_battery_robot_goes_to_charge_and_recovers() -> None:

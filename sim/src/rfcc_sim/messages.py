@@ -48,6 +48,35 @@ class Telemetry(_Strict):
     path: list[tuple[float, float]] = Field(max_length=64)
 
 
+Fault = Literal[
+    "MOTOR_OVERHEAT",
+    "BATTERY_DEGRADATION",
+    "LOCALIZATION_LOSS",
+    "BLOCKED_AISLE",
+    "AP_FAILURE",
+    "BUMPER_ESTOP",
+    "ROBOT_CRASH",
+]
+ROBOT_FAULTS: tuple[Fault, ...] = (
+    "MOTOR_OVERHEAT",
+    "BATTERY_DEGRADATION",
+    "LOCALIZATION_LOSS",
+    "BUMPER_ESTOP",
+    "ROBOT_CRASH",
+)
+
+
+class FaultRequest(_Strict):
+    """Demo fault injection (contracts/schemas/fault.schema.json), sent by the fleet server."""
+
+    fault: Fault
+    robot_id: str | None = Field(default=None, pattern=r"^(AMR|HUM)-[0-9]{2,3}$")
+    zone: Literal["A", "B", "C", "D"] | None = None
+
+
+FAULT_TOPIC = f"fleet/{SITE}/sim/faults"
+
+
 class Status(_Strict):
     robot_id: str
     status: Literal["online", "offline"]
