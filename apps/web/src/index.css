@@ -1,0 +1,17 @@
+@import 'tailwindcss';
+
+/* Design tokens, shared look with Mission Telemetry Viewer. Tailwind turns these into
+   classes (bg-panel, text-muted, border-accent, font-mono…) and CSS variables. */
+@theme {
+  --color-bg: #0b0f14;
+  --color-panel: #111821;
+  --color-border: #243040;
+  --color-text: #e6edf3;
+  --color-muted: #8b98a8;
+  --color-accent: #4fc3f7;
+  --color-ok: #3fb950;
+  --color-warn: #d29922;
+  --color-alarm: #f85149;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
