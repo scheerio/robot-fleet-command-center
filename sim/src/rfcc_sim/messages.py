@@ -45,6 +45,7 @@ class Telemetry(_Strict):
     payload_kg: float = Field(ge=0)
     task_id: str | None
     error_codes: list[str]
+    path: list[tuple[float, float]] = Field(max_length=64)
 
 
 class Status(_Strict):
