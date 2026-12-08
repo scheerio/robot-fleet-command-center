@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/status.schema.json",
+  "title": "Robot connection status (retained; the offline form is the MQTT Last Will)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["robot_id", "status"],
+  "properties": {
+    "robot_id": { "type": "string", "pattern": "^(AMR|HUM)-[0-9]{2,3}$" },
+    "status": { "enum": ["online", "offline"] }
+  }
+}

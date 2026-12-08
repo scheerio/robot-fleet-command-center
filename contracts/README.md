@@ -1,0 +1,12 @@
+# Contracts
+
+The messages shared by the simulator (Python), the fleet server (Go) and the web console
+(TypeScript). **Change a schema here first**, then update all three languages. Each language
+has a test that loads the fixtures below, so a mismatch fails CI.
+
+- `schemas/telemetry.schema.json`: robot → server, topic `fleet/atx1/robots/{id}/telemetry`, 1 Hz, QoS 0.
+- `schemas/status.schema.json`: robot → server, topic `fleet/atx1/robots/{id}/status`, retained,
+  QoS 1. The robot publishes `online` when it connects; the broker publishes the robot's Last Will
+  (`offline`) if the connection dies.
+
+Units are SI unless the field name says otherwise; times are Unix milliseconds (UTC).

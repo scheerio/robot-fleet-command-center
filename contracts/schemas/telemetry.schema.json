@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/telemetry.schema.json",
+  "title": "Robot telemetry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "robot_id",
+    "model",
+    "seq",
+    "t",
+    "pose",
+    "speed",
+    "state",
+    "battery",
+    "motor_temp_max",
+    "wifi_rssi",
+    "loc_confidence",
+    "payload_kg",
+    "task_id",
+    "error_codes"
+  ],
+  "properties": {
+    "robot_id": { "type": "string", "pattern": "^(AMR|HUM)-[0-9]{2,3}$" },
+    "model": { "enum": ["AMR", "HUM"] },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Per-robot counter; gaps mean lost messages"
+    },
+    "t": { "type": "integer", "description": "Unix ms when the robot sampled this" },
+    "pose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "theta"],
+      "properties": {
+        "x": { "type": "number", "description": "m from the floor's west edge" },
+        "y": { "type": "number", "description": "m from the floor's south edge" },
+        "theta": { "type": "number", "description": "heading, rad, counter-clockwise from east" }
+      }
+    },
+    "speed": { "type": "number", "minimum": 0, "description": "m/s" },
+    "state": {
+      "enum": ["IDLE", "NAVIGATING", "WORKING", "CHARGING", "PAUSED", "FAULT", "ESTOP"]
+    },
+    "battery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["soc", "temp"],
+      "properties": {
+        "soc": { "type": "number", "minimum": 0, "maximum": 100, "description": "%" },
+        "temp": { "type": "number", "description": "°C" }
+      }
+    },
+    "motor_temp_max": { "type": "number", "description": "°C, hottest drive motor or arm joint" },
+    "wifi_rssi": { "type": "number", "description": "dBm" },
+    "loc_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "payload_kg": { "type": "number", "minimum": 0 },
+    "task_id": { "type": ["string", "null"] },
+    "error_codes": { "type": "array", "items": { "type": "string", "pattern": "^E_[A-Z_]+$" } }
+  }
+}
