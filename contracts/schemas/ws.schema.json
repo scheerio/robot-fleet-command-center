@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/ws.schema.json",
+  "title": "ServerMessage",
+  "description": "Fleet server -> console WebSocket messages. On connect the server sends one snapshot (every known robot), then a robots message about every 100 ms listing only the robots that changed.",
+  "$defs": {
+    "robot": {
+      "title": "RobotView",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["telemetry", "online", "received_at"],
+      "properties": {
+        "telemetry": {
+          "$ref": "telemetry.schema.json",
+          "description": "Latest telemetry"
+        },
+        "online": {
+          "type": "boolean",
+          "description": "False after the robot's Last Will (offline) arrives"
+        },
+        "received_at": {
+          "type": "integer",
+          "description": "Unix ms when the server received the latest telemetry"
+        }
+      }
+    },
+    "snapshot": {
+      "title": "SnapshotMessage",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "site_id", "server_time", "robots"],
+      "properties": {
+        "type": {
+          "const": "snapshot"
+        },
+        "site_id": {
+          "type": "string"
+        },
+        "server_time": {
+          "type": "integer"
+        },
+        "robots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/robot"
+          }
+        }
+      }
+    },
+    "robots": {
+      "title": "RobotsMessage",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "server_time", "robots"],
+      "properties": {
+        "type": {
+          "const": "robots"
+        },
+        "server_time": {
+          "type": "integer"
+        },
+        "robots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/robot"
+          }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/snapshot"
+    },
+    {
+      "$ref": "#/$defs/robots"
+    }
+  ]
+}

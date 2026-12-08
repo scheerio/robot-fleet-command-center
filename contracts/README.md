@@ -5,6 +5,10 @@ The messages shared by the simulator (Python), the fleet server (Go) and the web
 has a test that loads the fixtures below, so a mismatch fails CI.
 
 - `schemas/telemetry.schema.json`: robot → server, topic `fleet/atx1/robots/{id}/telemetry`, 1 Hz, QoS 0.
+- `schemas/ws.schema.json`: server → console WebSocket messages (`snapshot` on connect, then
+  `robots` deltas about every 100 ms).
+- `schemas/site.schema.json` + `site-atx1.json`: the floor map (zones, racks, stations, chargers,
+  Wi-Fi access points) used by all three parts.
 - `schemas/status.schema.json`: robot → server, topic `fleet/atx1/robots/{id}/status`, retained,
   QoS 1. The robot publishes `online` when it connects; the broker publishes the robot's Last Will
   (`offline`) if the connection dies.

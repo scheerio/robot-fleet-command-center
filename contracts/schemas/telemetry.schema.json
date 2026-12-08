@@ -1,7 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rfcc.local/schemas/telemetry.schema.json",
-  "title": "Robot telemetry",
+  "title": "Telemetry",
+  "description": "Robot telemetry",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,28 +19,50 @@
     "loc_confidence",
     "payload_kg",
     "task_id",
-    "error_codes"
+    "error_codes",
+    "path"
   ],
   "properties": {
-    "robot_id": { "type": "string", "pattern": "^(AMR|HUM)-[0-9]{2,3}$" },
-    "model": { "enum": ["AMR", "HUM"] },
+    "robot_id": {
+      "type": "string",
+      "pattern": "^(AMR|HUM)-[0-9]{2,3}$"
+    },
+    "model": {
+      "enum": ["AMR", "HUM"]
+    },
     "seq": {
       "type": "integer",
       "minimum": 0,
       "description": "Per-robot counter; gaps mean lost messages"
     },
-    "t": { "type": "integer", "description": "Unix ms when the robot sampled this" },
+    "t": {
+      "type": "integer",
+      "description": "Unix ms when the robot sampled this"
+    },
     "pose": {
       "type": "object",
       "additionalProperties": false,
       "required": ["x", "y", "theta"],
       "properties": {
-        "x": { "type": "number", "description": "m from the floor's west edge" },
-        "y": { "type": "number", "description": "m from the floor's south edge" },
-        "theta": { "type": "number", "description": "heading, rad, counter-clockwise from east" }
+        "x": {
+          "type": "number",
+          "description": "m from the floor's west edge"
+        },
+        "y": {
+          "type": "number",
+          "description": "m from the floor's south edge"
+        },
+        "theta": {
+          "type": "number",
+          "description": "heading, rad, counter-clockwise from east"
+        }
       }
     },
-    "speed": { "type": "number", "minimum": 0, "description": "m/s" },
+    "speed": {
+      "type": "number",
+      "minimum": 0,
+      "description": "m/s"
+    },
     "state": {
       "enum": ["IDLE", "NAVIGATING", "WORKING", "CHARGING", "PAUSED", "FAULT", "ESTOP"]
     },
@@ -48,15 +71,57 @@
       "additionalProperties": false,
       "required": ["soc", "temp"],
       "properties": {
-        "soc": { "type": "number", "minimum": 0, "maximum": 100, "description": "%" },
-        "temp": { "type": "number", "description": "°C" }
+        "soc": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "%"
+        },
+        "temp": {
+          "type": "number",
+          "description": "\u00b0C"
+        }
       }
     },
-    "motor_temp_max": { "type": "number", "description": "°C, hottest drive motor or arm joint" },
-    "wifi_rssi": { "type": "number", "description": "dBm" },
-    "loc_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-    "payload_kg": { "type": "number", "minimum": 0 },
-    "task_id": { "type": ["string", "null"] },
-    "error_codes": { "type": "array", "items": { "type": "string", "pattern": "^E_[A-Z_]+$" } }
+    "motor_temp_max": {
+      "type": "number",
+      "description": "\u00b0C, hottest drive motor or arm joint"
+    },
+    "wifi_rssi": {
+      "type": "number",
+      "description": "dBm"
+    },
+    "loc_confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "payload_kg": {
+      "type": "number",
+      "minimum": 0
+    },
+    "task_id": {
+      "type": ["string", "null"]
+    },
+    "error_codes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^E_[A-Z_]+$"
+      }
+    },
+    "path": {
+      "type": "array",
+      "maxItems": 64,
+      "description": "Remaining route as cell centres [x, y] in m, next waypoint first (empty when not moving)",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    }
   }
 }

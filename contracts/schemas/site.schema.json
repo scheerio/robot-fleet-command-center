@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/site.schema.json",
+  "title": "Site",
+  "description": "Site floor map. Grid of 1 m cells; cell (i, j) covers [i, i+1) x [j, j+1). Origin is the south-west corner; x east, y north. Rects are [x, y, width, height] in metres.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "width_m",
+    "height_m",
+    "cell_m",
+    "zones",
+    "racks",
+    "stations",
+    "access_points"
+  ],
+  "$defs": {
+    "rect": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "[x, y, width, height] in m"
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "x", "y"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      }
+    }
+  },
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "width_m": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "height_m": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "cell_m": {
+      "const": 1
+    },
+    "zones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "rect"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rect": {
+            "$ref": "#/$defs/rect"
+          }
+        }
+      }
+    },
+    "racks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "zone", "rect"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          },
+          "rect": {
+            "$ref": "#/$defs/rect"
+          }
+        }
+      }
+    },
+    "stations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "x", "y"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": ["pick", "pack", "dock", "charger"]
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "access_points": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/point"
+      }
+    }
+  }
+}

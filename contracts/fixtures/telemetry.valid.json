@@ -3,14 +3,26 @@
   "model": "AMR",
   "seq": 42,
   "t": 1796630400000,
-  "pose": { "x": 12.5, "y": 8.0, "theta": 1.5708 },
+  "pose": {
+    "x": 12.5,
+    "y": 8.0,
+    "theta": 1.5708
+  },
   "speed": 1.2,
   "state": "NAVIGATING",
-  "battery": { "soc": 76.4, "temp": 31.2 },
+  "battery": {
+    "soc": 76.4,
+    "temp": 31.2
+  },
   "motor_temp_max": 48.6,
   "wifi_rssi": -61.0,
   "loc_confidence": 0.97,
   "payload_kg": 18.0,
   "task_id": "T-0007",
-  "error_codes": []
+  "error_codes": [],
+  "path": [
+    [12.5, 9.5],
+    [12.5, 10.5],
+    [13.5, 10.5]
+  ]
 }
