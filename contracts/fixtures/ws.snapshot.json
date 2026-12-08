@@ -35,5 +35,64 @@
       "online": true,
       "received_at": 1796630400035
     }
+  ],
+  "demo": true,
+  "limits": [
+    {
+      "rule": "BATTERY_LOW",
+      "channel": "battery.soc",
+      "label": "Battery",
+      "unit": "%",
+      "yellow_low": 25,
+      "red_low": 12,
+      "yellow_high": null,
+      "red_high": null,
+      "hysteresis": 2
+    }
+  ],
+  "alarms": [
+    {
+      "id": "AL-0001",
+      "robot_id": "AMR-01",
+      "rule": "WIFI_WEAK",
+      "severity": "yellow",
+      "peak": "red",
+      "value": -74.5,
+      "message": "Wi-Fi -74.5 dBm (limit -72)",
+      "zone": "A",
+      "raised_at": 1796630300000,
+      "cleared_at": null,
+      "acked_at": null,
+      "acked_by": null,
+      "incident_id": "IN-0001"
+    },
+    {
+      "id": "AL-0002",
+      "robot_id": "AMR-02",
+      "rule": "WIFI_WEAK",
+      "severity": "yellow",
+      "peak": "yellow",
+      "value": -73.1,
+      "message": "Wi-Fi -73.1 dBm (limit -72)",
+      "zone": "A",
+      "raised_at": 1796630310000,
+      "cleared_at": null,
+      "acked_at": null,
+      "acked_by": null,
+      "incident_id": "IN-0001"
+    }
+  ],
+  "incidents": [
+    {
+      "id": "IN-0001",
+      "rule": "WIFI_WEAK",
+      "zone": "A",
+      "severity": "red",
+      "alarm_ids": ["AL-0001", "AL-0002"],
+      "robot_ids": ["AMR-01", "AMR-02"],
+      "suggested_cause": "Likely Wi-Fi access point failure in Zone A",
+      "opened_at": 1796630310000,
+      "updated_at": 1796630310000
+    }
   ]
 }

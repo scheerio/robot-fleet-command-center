@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/ack.schema.json",
+  "title": "AckRequest",
+  "description": "Body of POST /api/alarms/{id}/ack and POST /api/incidents/{id}/ack. The operator name goes into the audit trail; it is not authentication.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operator"],
+  "properties": {
+    "operator": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    }
+  }
+}

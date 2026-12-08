@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/fault.schema.json",
+  "title": "FaultRequest",
+  "description": "Demo-mode fault injection. Console -> server as POST /api/demo/faults; server -> simulator on MQTT topic fleet/atx1/sim/faults (QoS 1). Robot faults pick a random robot if robot_id is omitted; zone faults pick a random storage zone if zone is omitted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fault"],
+  "properties": {
+    "fault": {
+      "enum": [
+        "MOTOR_OVERHEAT",
+        "BATTERY_DEGRADATION",
+        "LOCALIZATION_LOSS",
+        "BLOCKED_AISLE",
+        "AP_FAILURE",
+        "BUMPER_ESTOP",
+        "ROBOT_CRASH"
+      ]
+    },
+    "robot_id": {
+      "type": "string",
+      "pattern": "^(AMR|HUM)-[0-9]{2,3}$"
+    },
+    "zone": {
+      "enum": ["A", "B", "C", "D"]
+    }
+  }
+}
