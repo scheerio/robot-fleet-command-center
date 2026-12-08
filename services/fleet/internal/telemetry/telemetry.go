@@ -47,6 +47,8 @@ type Telemetry struct {
 	PayloadKg     float64  `json:"payload_kg"`
 	TaskID        *string  `json:"task_id"`
 	ErrorCodes    []string `json:"error_codes"`
+	// Path is the remaining route as [x, y] cell centres, next waypoint first.
+	Path [][2]float64 `json:"path"`
 }
 
 // Status is a robot's retained online/offline message.
@@ -68,6 +70,20 @@ func ParseTelemetry(data []byte) (Telemetry, error) {
 		return Telemetry{}, errors.New("decode telemetry: missing robot_id")
 	}
 	return t, nil
+}
+
+// ParseStatus decodes a robot's online/offline message (contracts/schemas/status.schema.json).
+func ParseStatus(data []byte) (Status, error) {
+	var st Status
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&st); err != nil {
+		return Status{}, fmt.Errorf("decode status: %w", err)
+	}
+	if st.Status != "online" && st.Status != "offline" {
+		return Status{}, fmt.Errorf("decode status: unknown status %q", st.Status)
+	}
+	return st, nil
 }
 
 // RobotIDFromTopic extracts {id} from "fleet/<site>/robots/{id}/<kind>".

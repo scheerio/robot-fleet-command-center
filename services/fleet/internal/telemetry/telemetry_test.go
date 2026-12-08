@@ -1,23 +1,14 @@
 package telemetry
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
+
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/contracttest"
 )
 
-// The shared fixtures live at the repo root, four levels up from this package.
-func fixture(t *testing.T, name string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "contracts", "fixtures", name))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
-	return data
-}
-
 func TestParseTelemetryMatchesContractFixture(t *testing.T) {
-	got, err := ParseTelemetry(fixture(t, "telemetry.valid.json"))
+	raw := contracttest.Fixture(t, "telemetry.valid.json")
+	got, err := ParseTelemetry(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,6 +17,21 @@ func TestParseTelemetryMatchesContractFixture(t *testing.T) {
 	}
 	if got.TaskID == nil || *got.TaskID != "T-0007" {
 		t.Errorf("task_id = %v, want T-0007", got.TaskID)
+	}
+	if len(got.Path) != 3 || got.Path[0] != [2]float64{12.5, 9.5} {
+		t.Errorf("path = %v", got.Path)
+	}
+	// Re-encoding our struct must still satisfy the schema (no renamed or missing fields).
+	contracttest.ValidateValue(t, contracttest.Schema(t, "telemetry.schema.json"), got)
+}
+
+func TestFixturesMatchSchemas(t *testing.T) {
+	for schema, fixture := range map[string]string{
+		"telemetry.schema.json": "telemetry.valid.json",
+		"status.schema.json":    "status.offline.json",
+		"ws.schema.json":        "ws.snapshot.json",
+	} {
+		contracttest.Validate(t, contracttest.Schema(t, schema), contracttest.Fixture(t, fixture))
 	}
 }
 
@@ -58,5 +64,15 @@ func TestRobotIDFromTopic(t *testing.T) {
 		if id != c.wantID || ok != c.wantOK {
 			t.Errorf("RobotIDFromTopic(%q) = (%q, %v), want (%q, %v)", c.topic, id, ok, c.wantID, c.wantOK)
 		}
+	}
+}
+
+func TestParseStatus(t *testing.T) {
+	st, err := ParseStatus(contracttest.Fixture(t, "status.offline.json"))
+	if err != nil || st.RobotID != "AMR-01" || st.Status != "offline" {
+		t.Errorf("got %+v, %v", st, err)
+	}
+	if _, err := ParseStatus([]byte(`{"robot_id":"AMR-01","status":"asleep"}`)); err == nil {
+		t.Error("unknown status should be rejected")
 	}
 }

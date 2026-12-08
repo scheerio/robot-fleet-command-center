@@ -34,7 +34,7 @@ func TestStatusBeforeAndAfterTelemetry(t *testing.T) {
 		t.Errorf("before = %+v", before)
 	}
 
-	stats.Record("AMR-01", time.UnixMilli(5000))
+	stats.Record("AMR-01", time.UnixMilli(5000), time.Time{})
 	var after StatusResponse
 	_ = json.Unmarshal(get(t, h, "/api/status").Body.Bytes(), &after)
 	if after.RobotsSeen != 1 || after.LastTelemetryAt == nil || *after.LastTelemetryAt != 5000 {

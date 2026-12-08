@@ -7,12 +7,14 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/fleet"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/telemetry"
 )
 
-// Subscriber connects to the broker and feeds robot messages into Stats.
+// Subscriber connects to the broker and feeds robot messages into the fleet store.
 type Subscriber struct {
 	client mqtt.Client
+	store  *fleet.Store
 	stats  *Stats
 	log    *slog.Logger
 }
@@ -20,8 +22,8 @@ type Subscriber struct {
 // Connect starts connecting in the background and keeps retrying, so the server can start
 // before the broker is up. Subscriptions are (re)made in the on-connect handler, because a
 // reconnect starts a fresh session with no subscriptions.
-func Connect(brokerURL string, stats *Stats, log *slog.Logger) *Subscriber {
-	s := &Subscriber{stats: stats, log: log}
+func Connect(brokerURL string, store *fleet.Store, stats *Stats, log *slog.Logger) *Subscriber {
+	s := &Subscriber{store: store, stats: stats, log: log}
 	opts := mqtt.NewClientOptions().
 		AddBroker(brokerURL).
 		SetClientID("fleet-server").
@@ -54,14 +56,26 @@ func (s *Subscriber) onTelemetry(_ mqtt.Client, m mqtt.Message) {
 		s.log.Warn("dropping telemetry: robot_id doesn't match topic", "topic", m.Topic(), "robot_id", t.RobotID)
 		return
 	}
-	if s.stats.Record(t.RobotID, time.Now()) {
+	now := time.Now()
+	s.store.ApplyTelemetry(t, now)
+	if s.stats.Record(t.RobotID, now, time.UnixMilli(t.T)) {
 		s.log.Info("first telemetry from robot", "robot", t.RobotID, "model", t.Model, "state", t.State,
 			"x", t.Pose.X, "y", t.Pose.Y, "soc", t.Battery.SOC)
 	}
 }
 
+// onStatus handles "online" (published by the robot) and "offline" (its Last Will, published
+// by the broker when the robot's connection dies, or sent by the robot on a clean shutdown).
 func (s *Subscriber) onStatus(_ mqtt.Client, m mqtt.Message) {
-	s.log.Info("robot status", "topic", m.Topic(), "payload", string(m.Payload()), "retained", m.Retained())
+	st, err := telemetry.ParseStatus(m.Payload())
+	if err != nil {
+		s.log.Warn("dropping bad status", "topic", m.Topic(), "err", err)
+		return
+	}
+	s.store.SetOnline(st.RobotID, st.Status == "online")
+	if st.Status == "offline" {
+		s.log.Warn("robot offline", "robot", st.RobotID, "retained", m.Retained())
+	}
 }
 
 // Connected reports whether the broker connection is currently up.
@@ -78,7 +92,9 @@ func (s *Subscriber) LogSummaries(ctx context.Context, every time.Duration) {
 			return
 		case <-tick.C:
 			snap := s.stats.Snapshot()
-			s.log.Info("telemetry", "messages", s.stats.TakeWindow(), "window", every.String(), "robots", snap.RobotsSeen)
+			w := s.stats.TakeWindow()
+			s.log.Info("telemetry", "window", every.String(), "messages", w.Messages,
+				"robots", snap.RobotsSeen, "latency_p50_ms", w.P50, "latency_p95_ms", w.P95)
 		}
 	}
 }

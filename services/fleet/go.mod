@@ -2,7 +2,11 @@ module github.com/scheerio/robot-fleet-command-center/services/fleet
 
 go 1.27
 
-require github.com/eclipse/paho.mqtt.golang v1.5.2
+require (
+	github.com/coder/websocket v1.8.16
+	github.com/eclipse/paho.mqtt.golang v1.5.2
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
+)
 
 require (
 	github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c // indirect
@@ -11,6 +15,7 @@ require (
 	golang.org/x/mod v0.41.0 // indirect
 	golang.org/x/net v0.59.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect
+	golang.org/x/text v0.42.0 // indirect
 	golang.org/x/tools v0.51.0 // indirect
 	honnef.co/go/tools v0.8.2 // indirect
 )

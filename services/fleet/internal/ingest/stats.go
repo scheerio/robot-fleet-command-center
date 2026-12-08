@@ -2,6 +2,7 @@
 package ingest
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -12,7 +13,8 @@ type Stats struct {
 	mu            sync.Mutex
 	robots        map[string]time.Time // robot id → last telemetry
 	lastTelemetry time.Time
-	window        int // messages since the last summary log line
+	window        int       // messages since the last summary log line
+	latencies     []float64 // ms from robot sample time to arrival, this window
 }
 
 func NewStats() *Stats {
@@ -21,9 +23,15 @@ func NewStats() *Stats {
 
 // Record notes one telemetry message. It reports whether this robot is new, so the caller
 // can log the first message from each robot without logging every one.
-func (s *Stats) Record(robotID string, at time.Time) (firstFromRobot bool) {
+//
+// sampledAt is the robot's own timestamp; at minus sampledAt is the publish → server latency
+// (meaningful when robot and server clocks agree, as they do on one machine).
+func (s *Stats) Record(robotID string, at, sampledAt time.Time) (firstFromRobot bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !sampledAt.IsZero() {
+		s.latencies = append(s.latencies, float64(at.Sub(sampledAt).Microseconds())/1000)
+	}
 	_, seen := s.robots[robotID]
 	s.robots[robotID] = at
 	s.lastTelemetry = at
@@ -43,11 +51,23 @@ func (s *Stats) Snapshot() Snapshot {
 	return Snapshot{RobotsSeen: len(s.robots), LastTelemetry: s.lastTelemetry}
 }
 
-// TakeWindow returns the message count since the previous call and resets it.
-func (s *Stats) TakeWindow() int {
+// Window summarises the messages since the previous TakeWindow call.
+type Window struct {
+	Messages int
+	P50, P95 float64 // ms; zero if no samples
+}
+
+// TakeWindow returns the summary since the previous call and resets it.
+func (s *Stats) TakeWindow() Window {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := s.window
+	w := Window{Messages: s.window}
+	if n := len(s.latencies); n > 0 {
+		slices.Sort(s.latencies)
+		w.P50 = s.latencies[n*50/100]
+		w.P95 = s.latencies[min(n-1, n*95/100)]
+	}
 	s.window = 0
-	return n
+	s.latencies = s.latencies[:0]
+	return w
 }
