@@ -411,7 +411,7 @@ jumps to that moment.
 Each milestone starts with a short plan for Ben's OK and ends with tests green, a journal
 entry and a commit.
 
-### M0 — Toolchain & scaffold
+### M0 — Toolchain & scaffold ✅
 
 - **Install, with Ben's OK:**
   - **Go** (current stable) via Homebrew.
@@ -568,8 +568,7 @@ Netlify can't run this (long-lived Go server, MQTT broker, database), so:
 ## 15. Open questions (decide at the milestone where they come up)
 
 1. **Name** for the app/site (e.g. "ATX Robot Ops")? Default: Robot Fleet Command Center.
-2. **M0:** MQTT (Mosquitto) vs. direct WebSockets between the robots and the server?
-   Default: MQTT.
+2. ~~**M0:** MQTT vs. direct WebSockets~~ → MQTT (see decision log).
 3. **M1:** SVG vs. Canvas for the floor map? Decided by measurement.
 4. **M3:** `sqlc` (type-safe generated queries) vs. hand-written `pgx` queries? Default:
    `sqlc`. Also, the migration tool (`goose` vs. `golang-migrate`).
@@ -579,9 +578,14 @@ Netlify can't run this (long-lived Go server, MQTT broker, database), so:
 
 ## 16. Decision log
 
-| Date       | Decision                                                                 | Why                                                                                                         |
-| ---------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| 2026-12-08 | Build #1 "Robot Fleet Command Center" next                               | Top priority on Ben's project list; strongest proof for physical-AI fleet software.                         |
-| 2026-12-08 | Warehouse floor (2D) instead of a street map                             | Matches humanoid/AMR fleets (Apptronik, Diligent); no map API keys or costs; full control of the scenario.  |
-| 2026-12-08 | Stack: Go server, Python simulator, React/TS web, Postgres + TimescaleDB | Matches the project list's "new skills" (Go, TimescaleDB); Python is the common language for robotics sims. |
-| 2026-12-08 | Ports 5273 / 8090 / 5434 / 1883                                          | Both projects can run at the same time.                                                                     |
+| Date       | Decision                                                                                                                                                              | Why                                                                                                         |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 2026-12-08 | Build #1 "Robot Fleet Command Center" next                                                                                                                            | Top priority on Ben's project list; strongest proof for physical-AI fleet software.                         |
+| 2026-12-08 | Warehouse floor (2D) instead of a street map                                                                                                                          | Matches humanoid/AMR fleets (Apptronik, Diligent); no map API keys or costs; full control of the scenario.  |
+| 2026-12-08 | Stack: Go server, Python simulator, React/TS web, Postgres + TimescaleDB                                                                                              | Matches the project list's "new skills" (Go, TimescaleDB); Python is the common language for robotics sims. |
+| 2026-12-08 | Ports 5273 / 8090 / 5434 / 1883                                                                                                                                       | Both projects can run at the same time.                                                                     |
+| 2026-12-08 | MQTT (Mosquitto 2.0.23) between robots and server; one MQTT connection per simulated robot                                                                            | Realistic, and each robot gets its own Last Will: a hard-killed robot was announced offline in < 1 s.       |
+| 2026-12-08 | Toolchain: Go 1.27.4 + uv 0.13 (Homebrew), Python 3.14 via uv, TimescaleDB 2.32.2-pg17 (not `-oss`: compression and continuous aggregates need the community edition) | Current stable releases; system Python 3.9 is end-of-life.                                                  |
+| 2026-12-08 | Version-age policy in every language: pnpm `minimumReleaseAge`, uv `exclude-newer = "7 days"`, Go modules and Docker tags checked by hand (release ≥ a few days old)  | Same supply-chain rule as the web side, applied everywhere.                                                 |
+| 2026-12-08 | Go dev tools pinned with the `tool` directive in go.mod (`go tool staticcheck`)                                                                                       | No global installs; CI and laptops use the same version.                                                    |
+| 2026-12-08 | Infra in Docker; Go server, sim and Vite run on the host (`make dev`)                                                                                                 | Fast reloads while developing; the all-in-Docker production compose comes in M6.                            |
