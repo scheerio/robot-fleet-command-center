@@ -12,6 +12,7 @@ const row = (id: string, over: Partial<Row> = {}): Row => ({
   speed: 0,
   rssi: -60,
   task: null,
+  alarm: null,
   ...over,
 });
 

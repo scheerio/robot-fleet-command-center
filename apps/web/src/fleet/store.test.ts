@@ -12,6 +12,17 @@ const view = (id: string, t: number, x = 1): RobotView => ({
   telemetry: { ...base.telemetry, robot_id: id, t, pose: { x, y: 2, theta: 0 } },
 });
 
+const snap = (robots: RobotView[]): SnapshotMessage => ({
+  type: 'snapshot',
+  site_id: 'atx1',
+  server_time: 0,
+  robots,
+  demo: false,
+  limits: [],
+  alarms: [],
+  incidents: [],
+});
+
 describe('contract validation', () => {
   it('accepts the shared snapshot fixture', () => {
     expect(parseServerMessage(JSON.stringify(snapshotFixture))).not.toBeNull();
@@ -29,10 +40,7 @@ describe('contract validation', () => {
 describe('FleetStore', () => {
   it('a snapshot replaces everything; deltas merge and append pose samples', () => {
     const store = new FleetStore();
-    store.apply(
-      { type: 'snapshot', site_id: 'atx1', server_time: 0, robots: [view('A', 1000)] },
-      0,
-    );
+    store.apply(snap([view('A', 1000)]), 0);
     store.apply(
       { type: 'robots', server_time: 0, robots: [view('A', 2000, 5), view('B', 2000)] },
       2050,
@@ -40,10 +48,7 @@ describe('FleetStore', () => {
     expect([...store.tracks.keys()].sort()).toEqual(['A', 'B']);
     expect(store.tracks.get('A')!.samples.map((s) => s.x)).toEqual([1, 5]);
 
-    store.apply(
-      { type: 'snapshot', site_id: 'atx1', server_time: 0, robots: [view('B', 3000)] },
-      0,
-    );
+    store.apply(snap([view('B', 3000)]), 0);
     expect([...store.tracks.keys()]).toEqual(['B']); // reconnect: A is gone
   });
 
@@ -57,8 +62,7 @@ describe('FleetStore', () => {
 
   it('measures latency only from live deltas, after a warm-up', () => {
     const store = new FleetStore();
-    const snap = { type: 'snapshot', site_id: 'atx1', server_time: 0, robots: [view('A', 0)] };
-    store.apply(snap as SnapshotMessage, 10_000);
+    store.apply(snap([view('A', 0)]), 10_000);
     expect(store.latency.count).toBe(0);
     // Inside the warm-up window: the page is still starting, so it isn't counted.
     store.apply({ type: 'robots', server_time: 0, robots: [view('A', 10_500)] }, 11_000);
@@ -66,6 +70,25 @@ describe('FleetStore', () => {
     store.apply({ type: 'robots', server_time: 0, robots: [view('A', 12_960)] }, 13_000);
     expect(store.latency.percentile(50)).toBe(40);
     expect(store.renderTime(20_000)).toBe(20_000 - 40 - 1100);
+  });
+});
+
+describe('alarm board', () => {
+  it('snapshot and alarms messages replace the board and mark robots', () => {
+    const store = new FleetStore();
+    const fixture = snapshot;
+    store.apply(fixture, 0);
+    expect(store.demo).toBe(true);
+    expect(store.limits.length).toBeGreaterThan(0);
+    expect(store.alarms).toHaveLength(2);
+    expect(store.robotAlarms.get('AMR-01')).toEqual({ severity: 'yellow', unacked: true });
+
+    const v = store.version;
+    store.apply({ type: 'alarms', server_time: 0, alarms: [], incidents: [] }, 1);
+    expect(store.alarms).toHaveLength(0);
+    expect(store.robotAlarms.size).toBe(0);
+    expect(store.version).toBe(v + 1);
+    expect(store.tracks.size).toBe(fixture.robots.length); // robots untouched
   });
 });
 

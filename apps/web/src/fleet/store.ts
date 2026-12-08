@@ -1,4 +1,5 @@
-import type { RobotView, ServerMessage } from '../contracts/ws';
+import type { Alarm, Incident, Limit, RobotView, ServerMessage } from '../contracts/ws';
+import { robotAlarms, type RobotAlarm } from './alarms';
 import { ClockOffset, INTERP_DELAY_MS, type Sample } from './interp';
 import { RollingStats } from './stats';
 
@@ -26,6 +27,13 @@ export class FleetStore {
   /** Robot publish → browser receive, ms (one machine: real end-to-end latency). */
   readonly latency = new RollingStats(300);
   siteId: string | null = null;
+  /** Demo controls enabled on the server. */
+  demo = false;
+  limits: Limit[] = [];
+  alarms: Alarm[] = [];
+  incidents: Incident[] = [];
+  /** Worst active alarm per robot, derived from `alarms` (the map reads it every frame). */
+  robotAlarms = new Map<string, RobotAlarm>();
   private connectedAt = -Infinity;
   /** Bumped on every applied message. */
   version = 0;
@@ -34,7 +42,19 @@ export class FleetStore {
     if (msg.type === 'snapshot') {
       this.tracks.clear(); // a fresh connection: start from the server's truth
       this.siteId = msg.site_id;
+      this.demo = msg.demo;
+      this.limits = msg.limits;
       this.connectedAt = receivedAt;
+    }
+    if (msg.type === 'snapshot' || msg.type === 'alarms') {
+      // The server always sends the whole board, so replacing it is always correct.
+      this.alarms = msg.alarms;
+      this.incidents = msg.incidents;
+      this.robotAlarms = robotAlarms(msg.alarms);
+    }
+    if (msg.type === 'alarms') {
+      this.version++;
+      return;
     }
     for (const view of msg.robots) {
       const tel = view.telemetry;

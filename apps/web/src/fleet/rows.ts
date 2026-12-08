@@ -1,4 +1,4 @@
-import type { Telemetry } from '../contracts/ws';
+import type { Severity, Telemetry } from '../contracts/ws';
 import { zoneAt } from '../site';
 import { displayState, STATE_ORDER, type DisplayState } from './states';
 import type { Track } from './store';
@@ -13,6 +13,8 @@ export interface Row {
   speed: number;
   rssi: number;
   task: string | null;
+  /** Worst active alarm, if any. */
+  alarm: Severity | null;
 }
 
 export type SortKey = 'id' | 'state' | 'soc' | 'zone' | 'speed' | 'rssi';
@@ -26,7 +28,7 @@ export interface Filters {
   zone: string | 'all';
 }
 
-export function toRow(track: Track): Row {
+export function toRow(track: Track, alarm: Severity | null = null): Row {
   const t = track.view.telemetry;
   return {
     id: t.robot_id,
@@ -37,6 +39,7 @@ export function toRow(track: Track): Row {
     speed: t.speed,
     rssi: t.wifi_rssi,
     task: t.task_id,
+    alarm,
   };
 }
 

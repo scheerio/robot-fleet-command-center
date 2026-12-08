@@ -17,6 +17,8 @@ const banner = `/* Generated from contracts/schemas by apps/web/scripts/gen-cont
 for (const [schemaFile, outFile] of [
   ['ws.schema.json', 'ws.ts'],
   ['site.schema.json', 'site.ts'],
+  ['fault.schema.json', 'fault.ts'],
+  ['ack.schema.json', 'ack.ts'],
 ]) {
   const ts = await compile(load(schemaFile), '', {
     bannerComment: banner,

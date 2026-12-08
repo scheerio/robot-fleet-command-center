@@ -1,14 +1,20 @@
+import type { Alarm } from '../contracts/ws';
+import { SEVERITY_STYLE, summarize } from '../fleet/alarms';
 import type { Row } from '../fleet/rows';
 import { STATE_ORDER, STATE_STYLE } from '../fleet/states';
 import type { Connection } from '../fleet/useFleet';
 import { SITE } from '../site';
 import { cx } from './cx';
+import { DemoControls } from './DemoControls';
 
 interface Props {
   rows: Row[];
   connection: Connection;
   latencyP50: number;
   latencyP95: number;
+  alarms: Alarm[];
+  demo: boolean;
+  selectedId: string | null;
 }
 
 const CONNECTION_TEXT: Record<Connection, string> = {
@@ -17,7 +23,9 @@ const CONNECTION_TEXT: Record<Connection, string> = {
   reconnecting: 'Reconnecting…',
 };
 
-export function TopBar({ rows, connection, latencyP50, latencyP95 }: Props) {
+export function TopBar(props: Props) {
+  const { rows, connection, latencyP50, latencyP95, alarms, demo, selectedId } = props;
+  const sum = summarize(alarms);
   const counts = new Map<string, number>();
   for (const r of rows) counts.set(r.state, (counts.get(r.state) ?? 0) + 1);
 
@@ -43,7 +51,22 @@ export function TopBar({ rows, connection, latencyP50, latencyP95 }: Props) {
         ))}
       </ul>
 
+      <p aria-label="Active alarms" className="flex items-center gap-3 text-xs">
+        {(['red', 'yellow'] as const).map((sev) => (
+          <span
+            key={sev}
+            className={cx('flex items-center gap-1', !sum[sev] && 'opacity-40')}
+            style={sum[sev] ? { color: SEVERITY_STYLE[sev].color } : undefined}
+          >
+            <span aria-hidden>{SEVERITY_STYLE[sev].glyph}</span>
+            <span className="font-mono font-semibold">{sum[sev]}</span>
+            {SEVERITY_STYLE[sev].label.toLowerCase()}
+          </span>
+        ))}
+      </p>
+
       <div className="ml-auto flex items-center gap-4 text-xs">
+        {demo && <DemoControls selectedId={selectedId} />}
         {Number.isFinite(latencyP50) && (
           <span
             className="font-mono text-muted"

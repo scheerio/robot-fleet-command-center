@@ -3,7 +3,8 @@ import { poseAt } from '../fleet/interp';
 import { displayState } from '../fleet/states';
 import type { FleetStore } from '../fleet/store';
 import { SITE } from '../site';
-import { drawFloor, drawPath, drawRobot, fitView, toFloor, type View } from './draw';
+import { SEVERITY_STYLE } from '../fleet/alarms';
+import { drawAlarmRing, drawFloor, drawPath, drawRobot, fitView, toFloor, type View } from './draw';
 
 interface Props {
   store: FleetStore;
@@ -60,6 +61,8 @@ export function FloorMap({ store, selectedId, onSelect }: Props) {
     observer.observe(wrap);
     resize();
 
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
     let raf = 0;
     const frame = () => {
       raf = requestAnimationFrame(frame);
@@ -91,6 +94,14 @@ export function FloorMap({ store, selectedId, onSelect }: Props) {
       // Route first, so robots draw on top of it.
       const sel = robots.find((r) => r.selected);
       if (sel) drawPath(ctx, view, sel, sel.path);
+      const now = Date.now();
+      for (const r of robots) {
+        const alarm = store.robotAlarms.get(r.id);
+        if (alarm) {
+          const color = SEVERITY_STYLE[alarm.severity].color;
+          drawAlarmRing(ctx, view, r, color, alarm.unacked, now, motion.matches);
+        }
+      }
       for (const r of robots) drawRobot(ctx, view, r);
       drawnRef.current = drawn;
     };
@@ -121,7 +132,7 @@ export function FloorMap({ store, selectedId, onSelect }: Props) {
       <canvas
         ref={canvasRef}
         role="img"
-        aria-label={`Floor map of ${SITE.name} showing live robot positions. Use the fleet table to select a robot with the keyboard.`}
+        aria-label={`Floor map of ${SITE.name} showing live robot positions; robots with alarms have a red or amber ring. Use the fleet table or alarm board to select a robot with the keyboard.`}
         className="absolute inset-0"
         onClick={(e) => onSelect(robotAt(e.clientX, e.clientY))}
         onMouseMove={(e) => {

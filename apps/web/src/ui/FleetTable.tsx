@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SEVERITY_STYLE } from '../fleet/alarms';
 import { STATE_ORDER, STATE_STYLE } from '../fleet/states';
 import { visibleRows, type Filters, type Row, type Sort, type SortKey } from '../fleet/rows';
 import { SITE } from '../site';
@@ -139,6 +140,16 @@ export function FleetTable({ rows, selectedId, onSelect }: Props) {
                       {r.model === 'AMR' ? '■' : '●'}
                     </span>
                     {r.id}
+                    {r.alarm && (
+                      <span
+                        className="ml-1"
+                        style={{ color: SEVERITY_STYLE[r.alarm].color }}
+                        title={`${SEVERITY_STYLE[r.alarm].label} alarm`}
+                      >
+                        <span aria-hidden>{SEVERITY_STYLE[r.alarm].glyph}</span>
+                        <span className="sr-only">{SEVERITY_STYLE[r.alarm].label} alarm</span>
+                      </span>
+                    )}
                   </td>
                   <td className="px-2 py-1 font-sans whitespace-nowrap">
                     <span aria-hidden style={{ color: style.color }} className="mr-1">

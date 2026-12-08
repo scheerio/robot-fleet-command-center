@@ -186,6 +186,40 @@ export function drawRobot(ctx: CanvasRenderingContext2D, v: View, r: RobotDraw):
   }
 }
 
+/**
+ * A ring around a robot with an active alarm, in the alarm's color. Unacknowledged alarms
+ * pulse (once a second) to pull the eye; once acknowledged the ring stays but holds still.
+ * With reduced motion the pulse becomes a thicker steady ring.
+ */
+export function drawAlarmRing(
+  ctx: CanvasRenderingContext2D,
+  v: View,
+  r: { x: number; y: number },
+  color: string,
+  unacked: boolean,
+  nowMs: number,
+  reducedMotion: boolean,
+): void {
+  const [x, y] = toScreen(v, r.x, r.y);
+  const base = 0.75 * v.scale;
+  ctx.save();
+  ctx.strokeStyle = color;
+  if (unacked && !reducedMotion) {
+    const phase = (nowMs % 1000) / 1000; // 0 → 1 each second
+    ctx.globalAlpha = 1 - phase;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, base * (1 + 0.8 * phase), 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  ctx.lineWidth = unacked && reducedMotion ? 3 : 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, base, 0, 2 * Math.PI);
+  ctx.stroke();
+  ctx.restore();
+}
+
 /** "AMR-07" → "A07", "HUM-02" → "H02": compact labels for the map. */
 export function shortId(id: string): string {
   const [model, num] = id.split('-');
