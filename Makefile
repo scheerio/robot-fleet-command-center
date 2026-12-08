@@ -1,0 +1,43 @@
+# One entry point for all three languages. `make help` lists the targets.
+.PHONY: help dev down test lint fmt test-go test-py test-web lint-go lint-py lint-web
+
+help:
+	@echo "make dev    start infra + fleet server + simulator + web (Ctrl-C stops)"
+	@echo "make down   stop the Docker containers"
+	@echo "make test   run Go, Python and web tests"
+	@echo "make lint   run every linter and type checker"
+	@echo "make fmt    format all code"
+
+dev:
+	./scripts/dev.sh
+
+down:
+	docker compose -f deploy/compose.dev.yaml down
+
+test: test-go test-py test-web
+
+test-go:
+	cd services/fleet && go test -race ./...
+
+test-py:
+	cd sim && uv run pytest -q
+
+test-web:
+	pnpm test
+
+lint: lint-go lint-py lint-web
+
+lint-go:
+	@cd services/fleet && test -z "$$(gofmt -l .)" || (echo "gofmt needed:"; gofmt -l .; exit 1)
+	cd services/fleet && go vet ./... && go tool staticcheck ./...
+
+lint-py:
+	cd sim && uv run ruff check . && uv run ruff format --check . && uv run mypy src tests
+
+lint-web:
+	pnpm lint && pnpm typecheck && pnpm format:check
+
+fmt:
+	cd services/fleet && gofmt -w .
+	cd sim && uv run ruff check --fix . && uv run ruff format .
+	pnpm format

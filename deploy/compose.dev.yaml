@@ -1,0 +1,38 @@
+# Local infrastructure for development: TimescaleDB and the MQTT broker.
+# The Go server, simulator and web app run on the host (`make dev`) for fast reloads.
+# Ports bind to 127.0.0.1 only, so nothing is reachable from the network.
+name: rfcc
+
+services:
+  db:
+    image: timescale/timescaledb:2.32.2-pg17
+    environment:
+      POSTGRES_USER: fleet
+      # Local-only default so `make dev` works on a fresh clone. Production uses a real secret.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fleet-dev}
+      POSTGRES_DB: fleet
+    ports:
+      - '127.0.0.1:5434:5432'
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U fleet -d fleet']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mqtt:
+    image: eclipse-mosquitto:2.0.23
+    ports:
+      - '127.0.0.1:1883:1883'
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    healthcheck:
+      # Succeeds only if the broker accepts a connection and a publish.
+      test: ['CMD', 'mosquitto_pub', '-h', 'localhost', '-t', 'healthcheck', '-m', 'ok']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db-data:
