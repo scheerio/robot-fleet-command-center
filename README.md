@@ -4,10 +4,10 @@ A real-time operations console for a simulated fleet of warehouse robots: a live
 alerts and incidents, task dispatch with conflict rules, commands with an audit trail, and
 TimescaleDB-backed history and replay.
 
-> 🚧 In development (Milestone 1 of 7 done). See [SPEC.md](SPEC.md) for the plan and
+> 🚧 In development (Milestone 2 of 7 done). See [SPEC.md](SPEC.md) for the plan and
 > [docs/JOURNAL.md](docs/JOURNAL.md) for the build log.
 
-![The console: 30 robots on the ATX-1 floor, one humanoid selected with its route](docs/images/console-m1.png)
+![The console during an injected Wi-Fi access-point failure: robots in Zone B ringed in red and amber, one incident grouping their alarms, and the selected robot's values next to their limits](docs/images/console-m2.png)
 
 **Stack:** Go · Python · React + TypeScript · PostgreSQL + TimescaleDB · MQTT (Mosquitto) · Docker
 
@@ -21,7 +21,13 @@ make dev     # TimescaleDB + Mosquitto in Docker, then the Go server, simulator 
 ```
 
 Open <http://localhost:5273>. `make test` and `make lint` check all three languages;
-`make down` stops the containers. Change the fleet size with `ROBOTS=60 make dev` (default 30).
+`make down` stops the containers.
+
+- **Break something:** `make dev` runs in demo mode, so the top bar has **Demo: inject fault**
+  (motor overheat, dead Wi-Fi access point, blocked aisle, robot crash and more). Watch the
+  alarms and incidents appear, then acknowledge them.
+- **Fleet size:** `ROBOTS=40 make dev` (default 30). The floor's four pack-out stations saturate
+  at around 45 robots; above that, real congestion shows up as STUCK alarms.
 
 | Part                 | Where            | Language                  |
 | -------------------- | ---------------- | ------------------------- |
