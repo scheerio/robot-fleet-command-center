@@ -488,6 +488,12 @@ func (m *Manager) raiseAlarms(now time.Time, info map[string]*robotNow) {
 		if t.Kind == dispatch.KindCharge || t.EstimateS == nil || t.AssignedAt == nil {
 			continue
 		}
+		// Late only while the robot is actually running it. A task its robot dropped (say,
+		// one reloaded after a server restart) is recovery's business, not a late task:
+		// otherwise every restart would raise TASK_LATE for every task that was in flight.
+		if r := info[t.Robot()]; r == nil || r.Reported != t.ID {
+			continue
+		}
 		ran := now.Sub(time.UnixMilli(*t.AssignedAt))
 		if ran.Seconds() > LateFactor**t.EstimateS {
 			late[t.Robot()] = fmt.Sprintf("%s running %s, estimate %s", t.ID, dur(ran.Seconds()), dur(*t.EstimateS))

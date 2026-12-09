@@ -738,6 +738,19 @@ func TestChargingAndAlarms(t *testing.T) {
 	if r2.alarms.get("AMR-01", alarms.TaskLate) != alarms.OK {
 		t.Error("TASK_LATE must clear when the task finishes")
 	}
+
+	// Not late if the robot isn't running it: e.g. right after a server restart, a task
+	// reloaded from the database is long past its estimate but the robot has dropped it.
+	// Recovery requeues it; it must not raise TASK_LATE on the way.
+	r3 := newRig(t, "AMR-01@12.5,8.5")
+	id3 := r3.queue(dispatch.KindMoveTote, "P2")
+	r3.advance(2 * time.Second)
+	r3.ack("AMR-01", "accepted", "")
+	est3 := time.Duration(*r3.task(id3).EstimateS * float64(time.Second))
+	r3.advance(3 * est3) // one round after a long gap; the robot reports no task
+	if r3.alarms.get("AMR-01", alarms.TaskLate) != alarms.OK {
+		t.Error("TASK_LATE for a task the robot isn't running")
+	}
 }
 
 func TestNoChargerAlarmAndSharing(t *testing.T) {
