@@ -39,6 +39,7 @@ const (
 	MismatchGrace  = 10 * time.Second // a robot may report its new task a little late
 	NoChargerAfter = 5 * time.Minute  // waiting this long for a dock raises NO_CHARGER
 	LateFactor     = 2.0              // TASK_LATE when running > 2x the estimate
+	outboxSize     = 32               // commands waiting to be published, per robot
 	strayGrace     = 5 * time.Second  // a robot must keep reporting a stray task this long...
 	strayEvery     = 15 * time.Second // ...and the cancel is repeated at most this often
 	keepFinished   = 10 * time.Minute // finished tasks shown in the console
@@ -145,7 +146,9 @@ type Manager struct {
 	waiting       []string
 	waitingSince  map[string]time.Time
 	mismatchSince map[string]time.Time
-	strays        map[string]*stray // robot -> a task it runs but shouldn't
+	strays        map[string]*stray      // robot -> a task it runs but shouldn't
+	outbox        map[string]chan func() // robot -> its commands, published in order
+	stop          <-chan struct{}        // closed when Run ends: outbox goroutines exit
 	lastGen       time.Time
 	lastEvent     time.Time
 	dirty         bool
@@ -161,7 +164,7 @@ func NewManager(cfg Config) *Manager {
 	m := &Manager{cfg: cfg, inbox: make(chan func(), inboxSize), auto: true, workload: 1,
 		tasks: map[string]*dispatch.Task{}, byRobot: map[string]string{}, pending: map[string]*Command{},
 		needCharge: map[string]bool{}, waitingSince: map[string]time.Time{},
-		mismatchSince: map[string]time.Time{}, strays: map[string]*stray{}}
+		mismatchSince: map[string]time.Time{}, strays: map[string]*stray{}, outbox: map[string]chan func(){}}
 	m.publishView()
 	return m
 }
@@ -185,6 +188,7 @@ func (m *Manager) Run(ctx context.Context) error {
 			m.byRobot[t.Robot()] = t.ID
 		}
 	}
+	m.stop = ctx.Done()
 	m.gen = NewGenerator(m.cfg.Planner.Site, m.cfg.Seed, now)
 	m.lastGen = now
 	m.dirty = true
@@ -708,7 +712,7 @@ func (m *Manager) issue(now time.Time, robotID, kind, operator string, task *dis
 		map[string]any{"command": kind, "task_id": c.TaskID})
 	// Publishing waits for the broker, so it happens off the manager goroutine; the result
 	// comes back through the inbox like any other event.
-	go func() {
+	m.send(robotID, c.ID, func() {
 		err := m.cfg.Publish.PublishCommand(robotID, payload)
 		m.post(func() {
 			if err != nil {
@@ -720,8 +724,35 @@ func (m *Manager) issue(now time.Time, robotID, kind, operator string, task *dis
 				m.dirty = true
 			}
 		})
-	}()
+	})
 	return c
+}
+
+// send queues a publish on the robot's own outbox. One goroutine per robot publishes its
+// commands one at a time, so a robot always gets them in the order they were issued (PAUSE
+// then RESUME must never arrive as RESUME then PAUSE), while a slow or unreachable robot
+// doesn't hold up commands to the others.
+func (m *Manager) send(robotID, commandID string, publish func()) {
+	ch := m.outbox[robotID]
+	if ch == nil {
+		ch = make(chan func(), outboxSize)
+		m.outbox[robotID] = ch
+		go func() {
+			for {
+				select {
+				case f := <-ch:
+					f()
+				case <-m.stop:
+					return
+				}
+			}
+		}()
+	}
+	select {
+	case ch <- publish:
+	default: // the broker has been unreachable for a while; the command will time out
+		m.cfg.Log.Warn("command outbox full; not sent", "command", commandID, "robot", robotID)
+	}
 }
 
 // OnAck handles a robot's answer to a command.

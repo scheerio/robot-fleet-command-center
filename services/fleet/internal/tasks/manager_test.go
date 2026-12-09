@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -47,9 +48,10 @@ func (f *fakeFleet) set(id string, fn func(*telemetry.Telemetry, *fleet.Robot)) 
 }
 
 type fakePub struct {
-	mu   sync.Mutex
-	sent []telemetry.RobotCommand
-	fail error
+	mu    sync.Mutex
+	sent  []telemetry.RobotCommand
+	fail  error
+	delay map[string]time.Duration // per command kind: a slow broker round trip
 }
 
 func (p *fakePub) PublishCommand(robotID string, payload []byte) error {
@@ -57,6 +59,10 @@ func (p *fakePub) PublishCommand(robotID string, payload []byte) error {
 	if err := json.Unmarshal(payload, &c); err != nil || c.RobotID != robotID {
 		panic("bad command payload")
 	}
+	p.mu.Lock()
+	d := p.delay[c.Kind]
+	p.mu.Unlock()
+	time.Sleep(d)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sent = append(p.sent, c)
@@ -255,6 +261,9 @@ func (r *rig) cmds() []telemetry.RobotCommand {
 		r.do(func() { issued = r.m.nextCmd })
 		if sent := r.pub.commands(); len(sent) >= issued {
 			r.do(func() {}) // and let the "delivered" updates land
+			// Commands to different robots are published in parallel, so they can arrive in
+			// any order; list them in the order they were issued.
+			sort.Slice(sent, func(i, j int) bool { return sent[i].CommandID < sent[j].CommandID })
 			return sent
 		}
 		time.Sleep(time.Millisecond)
@@ -528,6 +537,28 @@ func TestOperatorAssignChecksTheRules(t *testing.T) {
 	cmds := r.cmds()
 	if len(cmds) != 3 || cmds[1].Kind != "CANCEL_TASK" || cmds[1].RobotID != "AMR-01" || cmds[2].RobotID != "AMR-02" {
 		t.Errorf("commands = %+v", cmds)
+	}
+}
+
+// Commands to one robot are published in the order they were issued, even when the broker is
+// slow for the first one.
+func TestCommandsToOneRobotStayInOrder(t *testing.T) {
+	r := newRig(t, "AMR-01@12.5,8.5")
+	r.pub.mu.Lock()
+	r.pub.delay = map[string]time.Duration{"PAUSE": 30 * time.Millisecond}
+	r.pub.mu.Unlock()
+	for _, kind := range []string{"PAUSE", "RESUME"} {
+		if _, err := r.m.Command(context.Background(), "AMR-01", kind, "Ben"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.cmds()
+	var got []string
+	for _, c := range r.pub.commands() { // in the order the broker received them
+		got = append(got, c.Kind)
+	}
+	if strings.Join(got, " ") != "PAUSE RESUME" {
+		t.Errorf("robot received %v", got)
 	}
 }
 
