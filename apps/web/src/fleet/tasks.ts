@@ -41,7 +41,8 @@ export const isActive = (t: Task) => ACTIVE.includes(t.status);
 /**
  * Tasks in the order an operator works through them. Open: the queue first, in the order the
  * dispatcher takes it (priority, then tasks that were sent back, then oldest), then running
- * tasks, longest-running first. Finished: newest first.
+ * work, longest-running first, then charges (long by nature, so they'd crowd out the work).
+ * Finished: newest first.
  */
 export function taskRows(tasks: Task[], view: 'open' | 'finished'): Task[] {
   if (view === 'finished') {
@@ -57,7 +58,13 @@ export function taskRows(tasks: Task[], view: 'open' | 'finished'): Task[] {
         Number(b.requeues > 0) - Number(a.requeues > 0) ||
         a.created_at - b.created_at,
     );
-  const active = tasks.filter(isActive).sort((a, b) => (a.assigned_at ?? 0) - (b.assigned_at ?? 0));
+  const active = tasks
+    .filter(isActive)
+    .sort(
+      (a, b) =>
+        Number(a.kind === 'CHARGE') - Number(b.kind === 'CHARGE') ||
+        (a.assigned_at ?? 0) - (b.assigned_at ?? 0),
+    );
   return [...queued, ...active];
 }
 
@@ -111,6 +118,9 @@ export function timing(t: Task, now: number): string {
       return `waiting ${since(t.created_at)}`;
     case 'assigned':
     case 'in_progress':
+      // A charge's estimate is only the drive to the dock; how long it charges depends on
+      // the battery, so there's nothing to compare against.
+      if (t.kind === 'CHARGE') return since(t.assigned_at);
       return t.estimate_s
         ? `${since(t.assigned_at)} of ~${duration(t.estimate_s)}`
         : since(t.assigned_at);
@@ -121,9 +131,13 @@ export function timing(t: Task, now: number): string {
   }
 }
 
-/** Running more than twice its estimate: the TASK_LATE alarm's threshold, shown in the table. */
+/**
+ * Running more than twice its estimate: the TASK_LATE alarm's threshold, shown in the table.
+ * Never for charges, as on the server: their estimate doesn't include the charging.
+ */
 export function isLate(t: Task, now: number): boolean {
   return (
+    t.kind !== 'CHARGE' &&
     isActive(t) &&
     !!t.estimate_s &&
     !!t.assigned_at &&

@@ -47,10 +47,13 @@ describe('taskRows', () => {
         task({ id: 'T-0004', status: 'queued', priority: 'P3', created_at: 5, requeues: 1 }),
         task({ id: 'T-0005', status: 'done', finished_at: 9 }),
         task({ id: 'T-0006', status: 'assigned', assigned_at: 2 }),
+        task({ id: 'T-0007', kind: 'CHARGE', status: 'in_progress', assigned_at: 1 }),
       ],
       'open',
     );
-    expect(rows.map((t) => t.id)).toEqual(['T-0003', 'T-0004', 'T-0002', 'T-0006', 'T-0001']);
+    // Charges come last among running tasks: long by nature, they'd crowd out the work.
+    const want = ['T-0003', 'T-0004', 'T-0002', 'T-0006', 'T-0001', 'T-0007'];
+    expect(rows.map((t) => t.id)).toEqual(want);
   });
 
   it('lists finished tasks newest first', () => {
@@ -107,5 +110,16 @@ describe('timing', () => {
     expect(
       isLate(task({ status: 'in_progress', assigned_at: now - 159_000, estimate_s: 80 }), now),
     ).toBe(false);
+  });
+
+  it('never flags a charge as late: its estimate is only the drive to the dock', () => {
+    const charging = task({
+      kind: 'CHARGE',
+      status: 'in_progress',
+      assigned_at: now - 2_000_000,
+      estimate_s: 40,
+    });
+    expect(isLate(charging, now)).toBe(false);
+    expect(timing(charging, now)).toBe('33m 20s');
   });
 });
