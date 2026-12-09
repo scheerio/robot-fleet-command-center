@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/history.schema.json",
+  "title": "RobotHistory",
+  "description": "GET /api/robots/{id}/history?minutes=N (15-1440). Each charted channel bucketed over time: series[ch].avg[i], .min[i] and .max[i] belong to the bucket starting at t[i]. Buckets with no data are left out, so a gap in t is a gap in the data. Windows under ~2 h read raw rows; longer ones read the 1-minute aggregate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["robot_id", "from", "to", "bucket_ms", "source", "t", "series"],
+  "properties": {
+    "robot_id": {
+      "type": "string"
+    },
+    "from": {
+      "type": "integer"
+    },
+    "to": {
+      "type": "integer"
+    },
+    "bucket_ms": {
+      "type": "integer",
+      "minimum": 1000
+    },
+    "source": {
+      "enum": ["raw", "1m"]
+    },
+    "t": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "series": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["battery.soc", "battery.temp", "motor_temp_max", "wifi_rssi", "loc_confidence"],
+      "properties": {
+        "battery.soc": {
+          "$ref": "#/$defs/series"
+        },
+        "battery.temp": {
+          "$ref": "#/$defs/series"
+        },
+        "motor_temp_max": {
+          "$ref": "#/$defs/series"
+        },
+        "wifi_rssi": {
+          "$ref": "#/$defs/series"
+        },
+        "loc_confidence": {
+          "$ref": "#/$defs/series"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "series": {
+      "title": "Series",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["avg", "min", "max"],
+      "properties": {
+        "avg": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "min": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  }
+}

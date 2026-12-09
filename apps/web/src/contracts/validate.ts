@@ -1,6 +1,10 @@
 import Ajv2020 from 'ajv/dist/2020';
 import telemetrySchema from '../../../../contracts/schemas/telemetry.schema.json';
 import wsSchema from '../../../../contracts/schemas/ws.schema.json';
+import historySchema from '../../../../contracts/schemas/history.schema.json';
+import kpisSchema from '../../../../contracts/schemas/kpis.schema.json';
+import type { RobotHistory } from './history';
+import type { FleetKpis } from './kpis';
 import type { ServerMessage } from './ws';
 
 // Every message from the server is checked against the shared schema before the UI uses it,
@@ -20,3 +24,6 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   console.warn('fleet: dropped a message that does not match the contract', validate.errors);
   return null;
 }
+
+export const isRobotHistory = ajv.compile<RobotHistory>(historySchema);
+export const isFleetKpis = ajv.compile<FleetKpis>(kpisSchema);

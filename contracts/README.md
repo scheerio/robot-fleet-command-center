@@ -10,6 +10,8 @@ has a test that loads the fixtures below, so a mismatch fails CI.
 - `schemas/fault.schema.json`: demo fault injection, console → server (`POST /api/demo/faults`) →
   simulator (topic `fleet/atx1/sim/faults`).
 - `schemas/ack.schema.json`: body of the alarm and incident acknowledge requests.
+- `schemas/history.schema.json`: one robot's charted telemetry over time (`GET /api/robots/{id}/history`).
+- `schemas/kpis.schema.json`: fleet KPIs over a window (`GET /api/kpis`).
 - `schemas/site.schema.json` + `site-atx1.json`: the floor map (zones, racks, stations, chargers,
   Wi-Fi access points) used by all three parts.
 - `schemas/status.schema.json`: robot → server, topic `fleet/atx1/robots/{id}/status`, retained,

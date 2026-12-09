@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/kpis.schema.json",
+  "title": "FleetKpis",
+  "description": "GET /api/kpis?minutes=N. Fleet KPIs over the last N minutes (default 60). Ratios are 0-1, or null before there is any data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "window_minutes",
+    "robots",
+    "availability",
+    "utilization",
+    "alarms_per_hour",
+    "distance_km"
+  ],
+  "properties": {
+    "window_minutes": {
+      "type": "integer"
+    },
+    "robots": {
+      "type": "integer",
+      "description": "Robots that reported in the window"
+    },
+    "availability": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Share of robot-time online and not faulted or e-stopped"
+    },
+    "utilization": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Share of online time spent navigating or working"
+    },
+    "alarms_per_hour": {
+      "type": "number",
+      "minimum": 0
+    },
+    "distance_km": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Distance travelled by the whole fleet"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "window_minutes": 60,
+  "robots": 30,
+  "availability": 0.98,
+  "utilization": 0.71,
+  "alarms_per_hour": 4,
+  "distance_km": 12.3
+}
