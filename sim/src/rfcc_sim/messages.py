@@ -77,6 +77,63 @@ class FaultRequest(_Strict):
 FAULT_TOPIC = f"fleet/{SITE}/sim/faults"
 
 
+TASK_ID = r"^T-[0-9]{4,}$"
+COMMAND_ID = r"^C-[0-9]{4,}$"
+ROBOT_ID = r"^(AMR|HUM)-[0-9]{2,3}$"
+TaskKind = Literal["PICK", "MOVE_TOTE", "CHARGE"]
+CommandKind = Literal[
+    "ASSIGN_TASK", "PAUSE", "RESUME", "RETURN_TO_DOCK", "CANCEL_TASK", "ESTOP", "CLEAR_ESTOP"
+]
+
+
+class Location(_Strict):
+    label: str
+    x: float
+    y: float
+
+
+class TaskAssignment(_Strict):
+    """The task a command asks the robot to run (contracts/schemas/command.schema.json)."""
+
+    task_id: str = Field(pattern=TASK_ID)
+    kind: TaskKind
+    pickup: Location | None
+    dropoff: Location
+    work_s: float = Field(ge=0)
+    until_soc: float | None = Field(ge=0, le=100)
+
+
+class RobotCommand(_Strict):
+    """Server -> robot on fleet/atx1/robots/{id}/commands (QoS 1)."""
+
+    command_id: str = Field(pattern=COMMAND_ID)
+    robot_id: str = Field(pattern=ROBOT_ID)
+    kind: CommandKind
+    issued_at: int
+    task: TaskAssignment | None
+    task_id: str | None = Field(pattern=TASK_ID)
+
+
+class CommandAck(_Strict):
+    """Robot -> server on fleet/atx1/robots/{id}/acks (QoS 1)."""
+
+    command_id: str = Field(pattern=COMMAND_ID)
+    robot_id: str = Field(pattern=ROBOT_ID)
+    result: Literal["accepted", "rejected"]
+    reason: str | None
+    t: int
+
+
+class TaskEvent(_Strict):
+    """Robot -> server on fleet/atx1/robots/{id}/tasks (QoS 1): finished or gave up a task."""
+
+    task_id: str = Field(pattern=TASK_ID)
+    robot_id: str = Field(pattern=ROBOT_ID)
+    event: Literal["done", "failed"]
+    reason: str | None
+    t: int
+
+
 class Status(_Strict):
     robot_id: str
     status: Literal["online", "offline"]

@@ -9,12 +9,13 @@ import pytest
 from rfcc_sim.fleet import Fleet, Robot
 from rfcc_sim.messages import FaultRequest, Telemetry
 from rfcc_sim.site import load_site
+from rfcc_sim.standalone import StandaloneFleet
 
 SITE = load_site()
 
 
 def fleet() -> Fleet:
-    f = Fleet(SITE, 24, 6, seed=3)
+    f = StandaloneFleet(SITE, 24, 6, seed=3)
     run(f, 20)  # let everyone get going
     return f
 
@@ -151,7 +152,7 @@ def test_unknown_robot_is_reported_not_crashed() -> None:
 
 def test_random_faults_are_seeded() -> None:
     def faults(seed: int) -> list[str]:
-        f = Fleet(SITE, 8, 2, seed, faults_per_hour=600)
+        f = StandaloneFleet(SITE, 8, 2, seed, faults_per_hour=600)
         run(f, 60)
         return [
             r.id

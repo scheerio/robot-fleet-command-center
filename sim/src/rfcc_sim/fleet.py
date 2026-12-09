@@ -1,5 +1,10 @@
-"""The simulated fleet: robots running errands on the floor, with traffic rules and simple
-battery and thermal physics.
+"""The simulated fleet: robots running the tasks the fleet server assigns, with traffic rules
+and simple battery and thermal physics.
+
+Robots don't decide what to do: the fleet server's dispatcher sends them tasks and operator
+commands over MQTT (`Fleet.handle`), and they report back when a task is done or had to be
+dropped (`Fleet.events`). Between tasks a robot waits where it is, except that it never waits
+on a station: it moves to a free spot nearby so the next robot can use the station.
 
 Everything advances in `Fleet.step(dt)` and reads randomness only from the fleet's seeded RNG,
 never the wall clock, so the same seed and the same sequence of calls give the same run. That
@@ -24,36 +29,30 @@ from functools import cached_property
 from typing import Literal, get_args
 
 from .astar import astar
-from .messages import ROBOT_FAULTS, Battery, Fault, FaultRequest, Model, Pose, State, Telemetry
-from .site import Cell, Site, Station, center
+from .messages import (
+    ROBOT_FAULTS,
+    Battery,
+    CommandAck,
+    Fault,
+    FaultRequest,
+    Location,
+    Model,
+    Pose,
+    RobotCommand,
+    State,
+    TaskAssignment,
+    TaskEvent,
+    Telemetry,
+)
+from .models import ModelSpec, load_models
+from .site import Cell, Site, center
 
-# --- robot models -------------------------------------------------------------------------
-# Rates are % of battery per minute. Speeds in m/s, accelerations in m/s^2.
+# Tote AMR: fast, efficient, carries up to 30 kg. Humanoid: slower, and picking with two arms
+# costs more than walking. The numbers live in contracts/robot-models.json.
+SPECS: dict[Model, ModelSpec] = load_models()
 
-
-@dataclass(frozen=True)
-class ModelSpec:
-    max_speed: float
-    accel: float
-    drain_idle: float
-    drain_move: float
-    drain_work: float
-    drain_per_kg: float  # extra drain per kg of payload while moving
-    charge_rate: float
-
-
-SPECS: dict[Model, ModelSpec] = {
-    # Tote AMR: fast, efficient, carries up to 30 kg.
-    "AMR": ModelSpec(1.5, 1.0, 0.15, 0.5, 0.3, 0.01, 3.0),
-    # Humanoid: slower, and picking with two arms costs more than walking.
-    "HUM": ModelSpec(0.8, 0.6, 0.25, 0.9, 1.1, 0.02, 2.0),
-}
-
-# Go charge *before* the 25 % low-battery alarm limit, so normal operation never alarms. An
-# alarm should mean something is wrong (a degraded pack, no free charger), not "robot is busy".
-LOW_BATTERY = 30.0  # % : finish the current errand, then go charge
-CRITICAL_BATTERY = 12.0  # % : too low to start an errand; wait for a free charger
-CHARGED = 90.0  # % : leave the charger
+CHARGED = 90.0  # % : default end of a charge, if the task doesn't say
+LEAVE_STATION_AFTER = 2.0  # s idle on a station before moving off it
 REPLAN_AFTER = 3.0  # s blocked before looking for another way round
 MAX_PATH_POINTS = 64  # telemetry carries at most this many waypoints
 TAU_BATTERY = 400.0  # s, battery temperature time constant
@@ -75,6 +74,10 @@ ESTOP_SECONDS = 20.0  # bumper e-stop until reset
 CRASH_SECONDS = 30.0  # robot computer reboots
 
 Kind = Literal["goto", "work"]
+
+
+def cell_of(loc: Location) -> Cell:
+    return (math.floor(loc.x), math.floor(loc.y))
 
 
 @dataclass
@@ -107,14 +110,15 @@ class Robot:
     legs: list[Leg] = field(default_factory=list)
     timer: float = 0.0  # seconds left in the current IDLE / WORKING period
     blocked_for: float = 0.0
-    charger: Station | None = None
-    errands_done: int = 0
+    task: TaskAssignment | None = None
+    tasks_done: int = 0
+    before_pause: State = "IDLE"  # state to return to on RESUME
     # Faults
     loc: float = 0.975  # localization confidence
     bearing_fault: bool = False
     degraded: float = 0.0  # seconds of battery degradation left
     lost_loc: float = 0.0  # seconds of localization loss left
-    estop: float = 0.0  # seconds until the e-stop resets
+    estop: float = 0.0  # seconds until the e-stop resets (inf: an operator must clear it)
     crashed: float = 0.0  # seconds until the robot finishes rebooting (no telemetry meanwhile)
     resume: State = "IDLE"  # state to return to after FAULT / ESTOP
     waiting_on_obstacle: bool = False
@@ -150,7 +154,8 @@ class Fleet:
         self.obstacle_timer = 0.0
         self.aps_down: dict[str, float] = {}  # access point id -> seconds until it's back
         self.reserved: dict[Cell, str] = {}  # cell -> id of the robot holding it
-        self.chargers_claimed: dict[str, str] = {}  # charger id -> robot id
+        self.events: list[TaskEvent] = []  # task reports waiting to be published
+        self.now_ms = 0  # wall-clock time for messages; the caller sets it before each step
         self.robots: list[Robot] = []
         # Start everyone on distinct free cells in the shipping and charging areas.
         start_cells = [
@@ -211,80 +216,192 @@ class Fleet:
                     r.payload = leg.payload_after
                 self._next_leg(r)
         elif r.state == "CHARGING":
-            if r.soc >= CHARGED:
-                self._release_charger(r)
-                r.state, r.timer = "IDLE", self.rng.uniform(1, 3)
+            target = r.task.until_soc if r.task and r.task.until_soc is not None else CHARGED
+            if r.soc >= target:
+                self._finish_task(r)
+                r.state, r.timer = "IDLE", LEAVE_STATION_AFTER
         elif r.state == "IDLE":
             r.timer -= dt
-            if r.timer <= 0:
-                self._plan_next(r)
+            if r.timer <= 0 and r.task is None:
+                self._leave_station(r)
+        # PAUSED: hold position (and the cells it holds) until RESUME.
 
-    def _plan_next(self, r: Robot) -> None:
-        """Pick the robot's next job: charge if low, otherwise a new errand."""
-        if r.soc < LOW_BATTERY and self._claim_charger(r):
-            assert r.charger is not None
-            r.legs = [Leg("goto", r.charger.cell)]
-        elif r.soc < CRITICAL_BATTERY:
-            r.timer = 5.0  # every charger is taken: stay put and ask again shortly
-            return
+    # --- tasks and commands ---------------------------------------------------------------
+
+    def handle(self, cmd: RobotCommand) -> CommandAck:
+        """Apply a command from the fleet server and say whether the robot accepted it.
+
+        A robot refuses what it can't safely do right now (e.g. a new task while e-stopped)
+        and says why; the server shows the reason to the operator and, for a task, puts it
+        back in the queue.
+        """
+        r = next((r for r in self.robots if r.id == cmd.robot_id), None)
+        reason = "unknown robot" if r is None else self._apply(r, cmd)
+        return CommandAck(
+            command_id=cmd.command_id,
+            robot_id=cmd.robot_id,
+            result="accepted" if reason is None else "rejected",
+            reason=reason,
+            t=self.now_ms,
+        )
+
+    def _apply(self, r: Robot, cmd: RobotCommand) -> str | None:
+        """Carry out the command; return None if accepted, else the reason it was rejected."""
+        kind = cmd.kind
+        if kind == "ESTOP":
+            # An operator e-stop latches: unlike a bumper hit, it needs CLEAR_ESTOP.
+            self._drop_task(r, "e-stopped by operator")
+            if r.state != "ESTOP":
+                self._halt(r, "ESTOP")
+            r.estop = math.inf
+            return None
+        if kind == "CLEAR_ESTOP":
+            if r.state != "ESTOP":
+                return "robot isn't e-stopped"
+            r.estop, r.state, r.timer = 0.0, "IDLE", LEAVE_STATION_AFTER
+            return None
+        if r.state == "ESTOP":
+            return "robot is e-stopped"
+        if r.state == "FAULT":
+            return "robot is faulted"
+        if kind == "PAUSE":
+            if r.state != "PAUSED":  # pausing twice is harmless
+                r.before_pause, r.state, r.speed = r.state, "PAUSED", 0.0
+            return None
+        if kind == "RESUME":
+            if r.state != "PAUSED":
+                return "robot isn't paused"
+            r.state = r.before_pause
+            return None
+        if r.state == "PAUSED":
+            return "robot is paused"
+        if kind == "CANCEL_TASK":
+            if r.task is None:
+                return "no task to cancel"
+            if cmd.task_id is not None and cmd.task_id != r.task.task_id:
+                return f"running {r.task.task_id}, not {cmd.task_id}"
+            self._drop_task(r, None)  # the server cancelled it, so no report is needed
+            return None
+        if kind == "ASSIGN_TASK":
+            if r.task is not None:
+                return f"busy with {r.task.task_id}"
+            if cmd.task is None:
+                return "no task in the command"
+            self._start(r, cmd.task)
+            return None
+        # RETURN_TO_DOCK: drop whatever it was doing and go charge.
+        if cmd.task is None or cmd.task.kind != "CHARGE":
+            return "no charger given"
+        self._drop_task(r, "returned to dock by operator")
+        self._start(r, cmd.task)
+        return None
+
+    def _start(self, r: Robot, t: TaskAssignment) -> None:
+        r.task = t
+        drop = cell_of(t.dropoff)
+        if t.kind == "CHARGE" or t.pickup is None:
+            r.legs = [Leg("goto", drop)]
         else:
-            r.legs = self._errand(r)
-        self._next_leg(r)
-
-    def _errand(self, r: Robot, shelf: Cell | None = None) -> list[Leg]:
-        shelf = shelf or self.rng.choice(self.site.shelf_spots)
-        if r.model == "AMR":
-            # Fetch a tote from a shelf and take it to a pack-out station.
-            pack = self._least_busy("pack")
-            return [
-                Leg("goto", shelf),
-                Leg("work", seconds=self.rng.uniform(6, 12), payload_after=self.rng.uniform(8, 30)),
-                Leg("goto", pack.cell),
+            load = self.rng.uniform(8, 30) if r.model == "AMR" else self.rng.uniform(1, 4)
+            r.legs = [
+                Leg("goto", cell_of(t.pickup)),
+                Leg("work", seconds=t.work_s, payload_after=load),
+                Leg("goto", drop),
                 Leg("work", seconds=self.rng.uniform(4, 6), payload_after=0.0),
             ]
-        # Humanoid: pick items from a shelf and drop them at a pick station.
-        pick = self._least_busy("pick")
-        return [
-            Leg("goto", shelf),
-            Leg("work", seconds=self.rng.uniform(12, 25), payload_after=self.rng.uniform(1, 4)),
-            Leg("goto", pick.cell),
-            Leg("work", seconds=self.rng.uniform(4, 6), payload_after=0.0),
-        ]
+        if r.state == "NAVIGATING":
+            # On its way somewhere else (moving off a station): stop at the next cell centre,
+            # where _next_leg picks up the new legs.
+            r.path = []
+        else:
+            self._next_leg(r)
+
+    def _drop_task(self, r: Robot, reason: str | None) -> None:
+        """Abandon the current task. With a reason, report it as failed to the server."""
+        if r.task is None:
+            return
+        if reason is not None:
+            self._report(r, "failed", reason)
+        r.task, r.legs, r.path = None, [], []  # finishes the cell it's entering, then stops
+        if r.state in ("WORKING", "CHARGING"):
+            r.state, r.timer = "IDLE", LEAVE_STATION_AFTER
+        if r.resume in ("NAVIGATING", "WORKING", "CHARGING"):
+            r.resume = "IDLE"  # nothing to go back to after a fault or e-stop
+        if r.before_pause in ("WORKING", "CHARGING"):
+            r.before_pause = "IDLE"
+
+    def _finish_task(self, r: Robot) -> None:
+        if r.task is not None:
+            self._report(r, "done", None)
+            r.task = None
+            r.tasks_done += 1
+
+    def _report(self, r: Robot, event: str, reason: str | None) -> None:
+        assert r.task is not None
+        self.events.append(
+            TaskEvent(
+                task_id=r.task.task_id,
+                robot_id=r.id,
+                event="done" if event == "done" else "failed",
+                reason=reason,
+                t=self.now_ms,
+            )
+        )
+
+    def take_events(self) -> list[TaskEvent]:
+        out, self.events = self.events, []
+        return out
+
+    def _leave_station(self, r: Robot) -> None:
+        """Never wait on a station: someone else probably needs it. Move to the nearest free
+        cell that isn't a station or right next to one, so the doorstep stays clear too."""
+        if r.cell not in self._all_stations:
+            return
+        r.timer = LEAVE_STATION_AFTER  # if nowhere is free, look again in a moment
+        seen, frontier = {r.cell}, [r.cell]
+        while frontier:
+            nxt = []
+            for c in frontier:
+                for n in self.site.neighbors(c):
+                    if n in seen or n in self.obstacles:
+                        continue
+                    seen.add(n)
+                    near_station = any(
+                        (n[0] + dx, n[1] + dy) in self._all_stations
+                        for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
+                    )
+                    if not near_station and n not in self.reserved:
+                        r.legs = [Leg("goto", n)]
+                        self._next_leg(r)
+                        return
+                    nxt.append(n)
+            frontier = nxt
 
     def _station_busy(self, c: Cell, rid: str) -> bool:
         return c in self._work_stations and self.reserved.get(c, rid) != rid
 
     @cached_property
     def _work_stations(self) -> frozenset[Cell]:
-        return frozenset(s.cell for s in self.site.stations if s.kind in ("pick", "pack"))
+        """Stations one robot uses at a time (admission control applies)."""
+        kinds = ("pick", "pack", "charger")
+        return frozenset(s.cell for s in self.site.stations if s.kind in kinds)
 
-    def _least_busy(self, kind: str) -> Station:
-        """The station of this kind with the fewest robots at it or on their way (ties at
-        random). Spreading the load keeps queues short; one popular station with a long queue
-        is how warehouse traffic gridlocks."""
-        stations = self.site.stations_of(kind)
-        load = {s.cell: 0 for s in stations}
-        for r in self.robots:
-            targets = {leg.cell for leg in r.legs if leg.cell is not None}
-            if r.path:
-                targets.add(r.path[-1])
-            if r.state == "WORKING":
-                targets.add(r.cell)
-            for c in targets & load.keys():
-                load[c] += 1
-        least = min(load.values())
-        return self.rng.choice([s for s in stations if load[s.cell] == least])
+    @cached_property
+    def _all_stations(self) -> frozenset[Cell]:
+        return frozenset(s.cell for s in self.site.stations)
 
     def _next_leg(self, r: Robot) -> None:
         if not r.legs:
-            if r.charger is not None and r.cell == r.charger.cell:
+            t = r.task
+            if t is not None and t.kind == "CHARGE" and r.cell == cell_of(t.dropoff):
                 r.state = "CHARGING"
                 return
-            r.errands_done += 1
-            # Never park on a station: someone else is probably queuing for it. Pause briefly
-            # only out on the floor.
-            on_station = any(s.cell == r.cell for s in self.site.stations)
-            r.state, r.timer = "IDLE", 0.0 if on_station else self.rng.uniform(1, 4)
+            if t is not None:
+                if r.cell == cell_of(t.dropoff):
+                    self._finish_task(r)
+                else:
+                    self._drop_task(r, f"couldn't reach {t.dropoff.label}")
+            r.state, r.timer = "IDLE", LEAVE_STATION_AFTER
             return
         leg = r.legs[0]
         if leg.kind == "work":
@@ -294,8 +411,10 @@ class Fleet:
         r.legs.pop(0)
         r.path = astar(r.cell, leg.cell, self.site.neighbors) or []
         r.state, r.blocked_for = "NAVIGATING", 0.0
-        if not r.path and r.cell != leg.cell:  # unreachable: skip this errand
+        if not r.path and r.cell != leg.cell:  # unreachable: give the task back
             r.legs = []
+            if r.task is not None:
+                self._drop_task(r, f"no route to {leg.cell}")
             r.state, r.timer = "IDLE", 1.0
 
     def _drive(self, r: Robot, dt: float) -> bool:
@@ -378,20 +497,6 @@ class Fleet:
         if self.reserved.get(c) == rid:
             del self.reserved[c]
 
-    def _claim_charger(self, r: Robot) -> bool:
-        free = [s for s in self.site.stations_of("charger") if s.id not in self.chargers_claimed]
-        if not free:
-            return False
-        nearest = min(free, key=lambda s: abs(s.x - r.x) + abs(s.y - r.y))
-        self.chargers_claimed[nearest.id] = r.id
-        r.charger = nearest
-        return True
-
-    def _release_charger(self, r: Robot) -> None:
-        if r.charger is not None:
-            self.chargers_claimed.pop(r.charger.id, None)
-            r.charger = None
-
     # --- physics ------------------------------------------------------------------------
 
     def _physics(self, r: Robot, dt: float) -> None:
@@ -464,7 +569,7 @@ class Fleet:
             wifi_rssi=round(rssi, 1),
             loc_confidence=round(min(1.0, max(0.0, r.loc + g(0, 0.008))), 3),
             payload_kg=round(r.payload, 1),
-            task_id=None,
+            task_id=r.task.task_id if r.task else None,
             error_codes=self.error_codes(r),
             path=[center(c) for c in ahead[:MAX_PATH_POINTS]],
         )
@@ -502,6 +607,9 @@ class Fleet:
                 self._halt(r, "ESTOP")
             elif req.fault == "ROBOT_CRASH":
                 r.crashed = CRASH_SECONDS
+                # A reboot loses the task. The robot can't say so (it's offline); the server
+                # notices it went offline and puts the task back in the queue.
+                r.task, r.legs, r.path = None, [], []
             return f"{req.fault} on {r.id}"
 
         zone: str = req.zone or self.rng.choice(["A", "B", "C", "D"])
@@ -525,6 +633,8 @@ class Fleet:
     def _halt(self, r: Robot, state: State) -> None:
         r.resume = r.state if r.state not in ("FAULT", "ESTOP") else r.resume
         r.state, r.speed = state, 0.0
+        # A faulted or e-stopped robot gives its task back, so another robot can do it.
+        self._drop_task(r, "motor over-temperature cut-out" if state == "FAULT" else "e-stop")
 
     def _block_aisle(self, zone: str) -> str:
         """Drop a pallet across an aisle in the zone: the one most robots are about to use."""
@@ -545,24 +655,7 @@ class Fleet:
         run = max(candidates, key=traffic)
         self.obstacles = set(run)
         self.obstacle_timer = BLOCKED_SECONDS
-        # Make sure the demo shows something: if fewer than two robots were heading through,
-        # the picks that were queued behind the pallet go to idle robots.
-        sent = []
-        if traffic(run) < 2:
-            x, (y0, y1) = run[0][0], (run[0][1], run[-1][1])
-            for r in [r for r in self.robots if r.state == "IDLE" and r.crashed == 0][:3]:
-                far = [
-                    c
-                    for c in self.site.shelf_spots
-                    if y0 <= c[1] <= y1 and (c[0] - x) * (r.x - x) < 0 and abs(c[0] - x) >= 3
-                ]
-                if far:
-                    r.legs = self._errand(r, self.rng.choice(far))
-                    self._next_leg(r)
-                    sent.append(r.id)
-        return f"BLOCKED_AISLE at x={run[0][0]} in zone {zone}" + (
-            f" (sent {', '.join(sent)})" if sent else ""
-        )
+        return f"BLOCKED_AISLE at x={run[0][0]} in zone {zone}"
 
     def _site_faults(self, dt: float) -> None:
         if self.obstacles:

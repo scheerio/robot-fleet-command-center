@@ -1,7 +1,8 @@
 """Run the simulator: python -m rfcc_sim (or `rfcc-sim`).
 
 Each robot gets its own MQTT connection, like a real robot would, so the broker can announce
-each one's Last Will ("offline") independently when its connection dies.
+each one's Last Will ("offline") independently when its connection dies. Each robot also
+subscribes to its own command topic and answers on its own ack and task topics.
 """
 
 import argparse
@@ -17,8 +18,12 @@ from paho.mqtt.enums import CallbackAPIVersion
 from pydantic import ValidationError
 
 from .fleet import Fleet
-from .messages import FAULT_TOPIC, FaultRequest, Status, topic
+from .messages import FAULT_TOPIC, FaultRequest, RobotCommand, Status, topic
 from .site import DEFAULT_SITE, load_site
+from .standalone import StandaloneFleet
+
+# Messages from MQTT network threads to the main loop.
+Inbox = queue.Queue[FaultRequest | RobotCommand]
 
 log = logging.getLogger("rfcc_sim")
 
@@ -28,11 +33,24 @@ KEEPALIVE_SEC = 3
 PHYSICS_HZ = 10  # the fleet steps 10x per second; each robot publishes once per second
 
 
-def connect(robot_id: str, host: str, port: int) -> mqtt.Client:
+def connect(robot_id: str, host: str, port: int, inbox: Inbox) -> mqtt.Client:
     client = mqtt.Client(CallbackAPIVersion.VERSION2, client_id=f"robot-{robot_id}")
     status_topic = topic(robot_id, "status")
     offline = Status(robot_id=robot_id, status="offline").model_dump_json()
     client.will_set(status_topic, offline, qos=1, retain=True)
+
+    # (Re)subscribe on every connect: a reconnect after a crash starts a clean session.
+    def on_connect(c: mqtt.Client, *_: object) -> None:
+        c.subscribe(topic(robot_id, "commands"), qos=1)
+
+    def on_message(_c: mqtt.Client, _u: object, msg: mqtt.MQTTMessage) -> None:
+        try:
+            inbox.put(RobotCommand.model_validate_json(msg.payload))
+        except ValidationError as e:
+            log.warning("%s ignoring bad command: %s", robot_id, e)
+
+    client.on_connect = on_connect
+    client.on_message = on_message
     client.connect(host, port, keepalive=KEEPALIVE_SEC)
     client.loop_start()  # network I/O on a background thread
     online = Status(robot_id=robot_id, status="online").model_dump_json()
@@ -40,7 +58,7 @@ def connect(robot_id: str, host: str, port: int) -> mqtt.Client:
     return client
 
 
-def control_client(host: str, port: int, inbox: queue.Queue[FaultRequest]) -> mqtt.Client:
+def control_client(host: str, port: int, inbox: Inbox) -> mqtt.Client:
     """The simulator's own connection, listening for fault injections from the fleet server.
 
     paho calls on_message on its network thread, so requests go through a queue and the main
@@ -74,17 +92,23 @@ def main() -> None:
     p.add_argument(
         "--faults-per-hour", type=float, default=0.0, help="random faults (Poisson process)"
     )
+    p.add_argument(
+        "--standalone",
+        action="store_true",
+        help="hand out random work without a fleet server (tasks come from the server otherwise)",
+    )
     args = p.parse_args()
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
 
     n_hum = args.robots // 5
-    fleet = Fleet(
+    kind = StandaloneFleet if args.standalone else Fleet
+    fleet = kind(
         load_site(Path(args.site)), args.robots - n_hum, n_hum, args.seed, args.faults_per_hour
     )
-    clients = {r.id: connect(r.id, args.mqtt_host, args.mqtt_port) for r in fleet.robots}
-    inbox: queue.Queue[FaultRequest] = queue.Queue()
+    inbox: Inbox = queue.Queue()
+    clients = {r.id: connect(r.id, args.mqtt_host, args.mqtt_port, inbox) for r in fleet.robots}
     control = control_client(args.mqtt_host, args.mqtt_port, inbox)
     crashed: set[str] = set()
     log.info(
@@ -104,9 +128,21 @@ def main() -> None:
     tick = 0
     next_tick = time.monotonic()
     while not stop.is_set():
+        fleet.now_ms = int(time.time() * 1000)
         while not inbox.empty():
-            log.info("fault injected: %s", fleet.inject(inbox.get()))
+            msg = inbox.get()
+            if isinstance(msg, FaultRequest):
+                log.info("fault injected: %s", fleet.inject(msg))
+                continue
+            if msg.robot_id in crashed:
+                continue  # a rebooting robot never saw it; the server times the command out
+            ack = fleet.handle(msg)
+            clients[msg.robot_id].publish(topic(msg.robot_id, "acks"), ack.model_dump_json(), qos=1)
+            if ack.result == "rejected" or msg.kind != "ASSIGN_TASK":
+                log.info("%s %s %s: %s", msg.robot_id, msg.kind, ack.result, ack.reason or "ok")
         fleet.step(dt)
+        for ev in fleet.take_events():
+            clients[ev.robot_id].publish(topic(ev.robot_id, "tasks"), ev.model_dump_json(), qos=1)
         for r in fleet.robots:
             c = clients[r.id]
             if r.crashed > 0 and r.id not in crashed:
@@ -123,13 +159,13 @@ def main() -> None:
                 c.publish(topic(r.id, "status"), online, qos=1, retain=True)
                 crashed.discard(r.id)
                 log.info("%s back online", r.id)
-        now_ms = int(time.time() * 1000)
+        now_ms = fleet.now_ms
         # Stagger publishing: robot i reports on ticks where tick % 10 == i % 10, so each robot
         # still sends 1 Hz but the broker sees a steady stream instead of 30 messages at once.
         for i, r in enumerate(fleet.robots):
             if tick % PHYSICS_HZ == i % PHYSICS_HZ and r.id not in crashed:
-                msg = fleet.telemetry(r, now_ms)
-                clients[r.id].publish(topic(r.id, "telemetry"), msg.model_dump_json(), qos=0)
+                sample = fleet.telemetry(r, now_ms)
+                clients[r.id].publish(topic(r.id, "telemetry"), sample.model_dump_json(), qos=0)
         tick += 1
         # Schedule against a fixed timeline so the simulation doesn't drift from real time.
         next_tick += dt
