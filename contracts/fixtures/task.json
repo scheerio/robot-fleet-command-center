@@ -1,0 +1,27 @@
+{
+  "id": "T-0042",
+  "kind": "MOVE_TOTE",
+  "priority": "P2",
+  "status": "in_progress",
+  "version": 3,
+  "robot_id": "AMR-07",
+  "pickup": {
+    "label": "A-R2 @ 14",
+    "x": 14.5,
+    "y": 11.5
+  },
+  "dropoff": {
+    "label": "PK-2",
+    "x": 24.5,
+    "y": 4.5
+  },
+  "work_s": 9.5,
+  "estimate_s": 74.2,
+  "created_at": 1796785700000,
+  "assigned_at": 1796785702000,
+  "started_at": 1796785702400,
+  "finished_at": null,
+  "created_by": "generator",
+  "requeues": 0,
+  "reason": null
+}

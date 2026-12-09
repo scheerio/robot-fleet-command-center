@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/task.schema.json",
+  "title": "Task",
+  "description": "A unit of work, as the console sees it (WebSocket dispatch messages and the task API). Lifecycle: queued -> assigned (command sent) -> in_progress (robot accepted) -> done | failed | cancelled. A task whose robot faults, goes offline or rejects it goes back to queued.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "kind",
+    "priority",
+    "status",
+    "version",
+    "robot_id",
+    "pickup",
+    "dropoff",
+    "work_s",
+    "estimate_s",
+    "created_at",
+    "assigned_at",
+    "started_at",
+    "finished_at",
+    "created_by",
+    "requeues",
+    "reason"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^T-[0-9]{4,}$"
+    },
+    "kind": {
+      "title": "TaskKind",
+      "enum": ["PICK", "MOVE_TOTE", "CHARGE"],
+      "description": "PICK: humanoid picks items at a shelf and takes them to a pick station. MOVE_TOTE: AMR takes a tote from a shelf to a pack station. CHARGE: created by the dispatcher."
+    },
+    "priority": {
+      "title": "TaskPriority",
+      "enum": ["P1", "P2", "P3"]
+    },
+    "status": {
+      "title": "TaskStatus",
+      "enum": ["queued", "assigned", "in_progress", "done", "failed", "cancelled"]
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Bumped on every change. Operator actions send the version they saw, so a stale click is refused instead of overwriting someone else's change."
+    },
+    "robot_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(AMR|HUM)-[0-9]{2,3}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pickup": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/location"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where the work happens (null for CHARGE)"
+    },
+    "dropoff": {
+      "$ref": "#/$defs/location",
+      "description": "Where it ends: a pick or pack station, or a charger"
+    },
+    "work_s": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Seconds of work at the pickup"
+    },
+    "estimate_s": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "description": "Estimated duration from assignment, set when assigned"
+    },
+    "created_at": {
+      "type": "integer"
+    },
+    "assigned_at": {
+      "type": ["integer", "null"]
+    },
+    "started_at": {
+      "type": ["integer", "null"]
+    },
+    "finished_at": {
+      "type": ["integer", "null"]
+    },
+    "created_by": {
+      "type": "string",
+      "description": "generator, dispatcher, or an operator name"
+    },
+    "requeues": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Times it went back to the queue"
+    },
+    "reason": {
+      "type": ["string", "null"],
+      "description": "Why it failed, was cancelled or last went back to the queue"
+    }
+  },
+  "$defs": {
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "x", "y"],
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Station id or shelf location, e.g. PS-2 or A-R3 @ 14"
+        },
+        "x": {
+          "type": "number",
+          "description": "m, centre of the cell"
+        },
+        "y": {
+          "type": "number",
+          "description": "m"
+        }
+      }
+    }
+  }
+}

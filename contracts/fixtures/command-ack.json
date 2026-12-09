@@ -1,0 +1,7 @@
+{
+  "command_id": "C-0101",
+  "robot_id": "AMR-07",
+  "result": "rejected",
+  "reason": "robot is e-stopped",
+  "t": 1796785702300
+}

@@ -11,7 +11,11 @@
     "availability",
     "utilization",
     "alarms_per_hour",
-    "distance_km"
+    "distance_km",
+    "tasks_done",
+    "tasks_per_hour",
+    "time_to_assign_s",
+    "energy_per_task_pct"
   ],
   "properties": {
     "window_minutes": {
@@ -41,6 +45,25 @@
       "type": "number",
       "minimum": 0,
       "description": "Distance travelled by the whole fleet"
+    },
+    "tasks_done": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "PICK and MOVE_TOTE tasks finished in the window"
+    },
+    "tasks_per_hour": {
+      "type": "number",
+      "minimum": 0
+    },
+    "time_to_assign_s": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "description": "Mean seconds from created to assigned"
+    },
+    "energy_per_task_pct": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "description": "Mean battery % used per finished task"
     }
   }
 }

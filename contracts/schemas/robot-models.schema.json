@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/robot-models.schema.json",
+  "title": "RobotModels",
+  "description": "What each robot model can do and how fast it uses energy (contracts/robot-models.json). The simulator drives its physics from it; the dispatcher uses it to estimate travel time and energy.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "models"
+  ],
+  "properties": {
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "AMR",
+        "HUM"
+      ],
+      "properties": {
+        "AMR": {
+          "$ref": "#/$defs/model"
+        },
+        "HUM": {
+          "$ref": "#/$defs/model"
+        }
+      }
+    },
+    "$schema": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "capabilities",
+        "max_speed",
+        "accel",
+        "drain_idle",
+        "drain_move",
+        "drain_work",
+        "drain_per_kg",
+        "charge_rate"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "PICK",
+              "MOVE_TOTE"
+            ]
+          },
+          "uniqueItems": true,
+          "description": "Task kinds this model can do (every model can CHARGE)"
+        },
+        "max_speed": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "m/s"
+        },
+        "accel": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "m/s^2"
+        },
+        "drain_idle": {
+          "type": "number",
+          "minimum": 0,
+          "description": "% of battery per minute"
+        },
+        "drain_move": {
+          "type": "number",
+          "minimum": 0,
+          "description": "% per minute while driving"
+        },
+        "drain_work": {
+          "type": "number",
+          "minimum": 0,
+          "description": "% per minute while working (picking, loading)"
+        },
+        "drain_per_kg": {
+          "type": "number",
+          "minimum": 0,
+          "description": "extra % per minute per kg carried while driving"
+        },
+        "charge_rate": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "% per minute on a charger (tapers above 80 %)"
+        }
+      }
+    }
+  }
+}

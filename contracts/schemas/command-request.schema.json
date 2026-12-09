@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/command-request.schema.json",
+  "title": "CommandRequest",
+  "description": "Body of POST /api/robots/{id}/commands. CLEAR_ESTOP also needs confirm set to the robot id, typed by the operator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operator", "command"],
+  "properties": {
+    "operator": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "Who is acting, for the audit log (not authentication)"
+    },
+    "command": {
+      "title": "OperatorCommand",
+      "enum": ["PAUSE", "RESUME", "RETURN_TO_DOCK", "CANCEL_TASK", "ESTOP", "CLEAR_ESTOP"]
+    },
+    "confirm": {
+      "type": "string",
+      "maxLength": 10
+    }
+  }
+}

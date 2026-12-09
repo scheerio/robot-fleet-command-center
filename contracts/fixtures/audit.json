@@ -1,0 +1,20 @@
+{
+  "entries": [
+    {
+      "time": 1796785776000,
+      "kind": "command.issued",
+      "actor": "Ben",
+      "robot_id": "AMR-07",
+      "ref": "C-0102",
+      "summary": "Ben: Pause AMR-07"
+    },
+    {
+      "time": 1796785700000,
+      "kind": "alarm.acked",
+      "actor": "Ben",
+      "robot_id": "AMR-03",
+      "ref": "AL-0012",
+      "summary": "Ben acknowledged AL-0012 (Battery low)"
+    }
+  ]
+}

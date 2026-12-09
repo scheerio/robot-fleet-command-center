@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/task-action.schema.json",
+  "title": "TaskActionRequest",
+  "description": "Body of POST /api/tasks/{id}/assign (robot_id required) and POST /api/tasks/{id}/cancel. version is the task version the operator saw.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operator", "version"],
+  "properties": {
+    "operator": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "Who is acting, for the audit log (not authentication)"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "robot_id": {
+      "type": "string",
+      "pattern": "^(AMR|HUM)-[0-9]{2,3}$"
+    }
+  }
+}

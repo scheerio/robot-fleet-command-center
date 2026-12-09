@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/dispatch-control.schema.json",
+  "title": "DispatchControlRequest",
+  "description": "Body of POST /api/dispatch: pause or resume auto-dispatch, and (demo mode only) scale the generated workload.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operator"],
+  "properties": {
+    "operator": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "Who is acting, for the audit log (not authentication)"
+    },
+    "auto_dispatch": {
+      "type": "boolean"
+    },
+    "workload": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 3,
+      "description": "Demo only: multiplier on the generated order rate (1 = normal)"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "command_id": "C-0101",
+  "robot_id": "AMR-07",
+  "kind": "ASSIGN_TASK",
+  "issued_at": 1796785702000,
+  "task": {
+    "task_id": "T-0042",
+    "kind": "MOVE_TOTE",
+    "pickup": {
+      "label": "A-R2 @ 14",
+      "x": 14.5,
+      "y": 11.5
+    },
+    "dropoff": {
+      "label": "PK-2",
+      "x": 24.5,
+      "y": 4.5
+    },
+    "work_s": 9.5,
+    "until_soc": null
+  },
+  "task_id": null
+}

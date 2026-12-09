@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/command-ack.schema.json",
+  "title": "CommandAck",
+  "description": "Robot -> server, topic fleet/atx1/robots/{id}/acks, QoS 1: the robot accepted or rejected a command. No ack within 10 s means the command timed out.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["command_id", "robot_id", "result", "reason", "t"],
+  "properties": {
+    "command_id": {
+      "type": "string",
+      "pattern": "^C-[0-9]{4,}$"
+    },
+    "robot_id": {
+      "type": "string",
+      "pattern": "^(AMR|HUM)-[0-9]{2,3}$"
+    },
+    "result": {
+      "enum": ["accepted", "rejected"]
+    },
+    "reason": {
+      "type": ["string", "null"],
+      "description": "Why it was rejected"
+    },
+    "t": {
+      "type": "integer"
+    }
+  }
+}

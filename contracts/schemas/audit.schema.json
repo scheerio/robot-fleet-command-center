@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/audit.schema.json",
+  "title": "AuditLog",
+  "description": "GET /api/audit?limit=N&robot_id=ID&scope=operator|all. Newest first. scope=operator (the default) lists what people did; all adds the dispatcher's and robots' task changes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["entries"],
+  "properties": {
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["time", "kind", "actor", "robot_id", "ref", "summary"],
+      "properties": {
+        "time": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string",
+          "description": "e.g. command.issued, task.assigned, alarm.acked"
+        },
+        "actor": {
+          "type": "string",
+          "description": "Operator name, or dispatcher / generator / a robot id"
+        },
+        "robot_id": {
+          "type": ["string", "null"]
+        },
+        "ref": {
+          "type": ["string", "null"],
+          "description": "Task, command, alarm or incident id"
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

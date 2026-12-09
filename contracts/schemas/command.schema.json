@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/command.schema.json",
+  "title": "RobotCommand",
+  "description": "Server -> robot, topic fleet/atx1/robots/{id}/commands, QoS 1. The robot answers every command with a CommandAck. ASSIGN_TASK and RETURN_TO_DOCK carry the task to run (RETURN_TO_DOCK drops any current task first); CANCEL_TASK names the task to drop.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["command_id", "robot_id", "kind", "issued_at", "task", "task_id"],
+  "properties": {
+    "command_id": {
+      "type": "string",
+      "pattern": "^C-[0-9]{4,}$"
+    },
+    "robot_id": {
+      "type": "string",
+      "pattern": "^(AMR|HUM)-[0-9]{2,3}$"
+    },
+    "kind": {
+      "title": "CommandKind",
+      "enum": [
+        "ASSIGN_TASK",
+        "PAUSE",
+        "RESUME",
+        "RETURN_TO_DOCK",
+        "CANCEL_TASK",
+        "ESTOP",
+        "CLEAR_ESTOP"
+      ]
+    },
+    "issued_at": {
+      "type": "integer"
+    },
+    "task": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/assignment"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "task_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^T-[0-9]{4,}$"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "CANCEL_TASK: the task to drop"
+    }
+  },
+  "$defs": {
+    "assignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task_id", "kind", "pickup", "dropoff", "work_s", "until_soc"],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "pattern": "^T-[0-9]{4,}$"
+        },
+        "kind": {
+          "enum": ["PICK", "MOVE_TOTE", "CHARGE"]
+        },
+        "pickup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/location"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dropoff": {
+          "$ref": "#/$defs/location"
+        },
+        "work_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "until_soc": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 100,
+          "description": "CHARGE only: charge to this %, then report done"
+        }
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "x", "y"],
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Station id or shelf location, e.g. PS-2 or A-R3 @ 14"
+        },
+        "x": {
+          "type": "number",
+          "description": "m, centre of the cell"
+        },
+        "y": {
+          "type": "number",
+          "description": "m"
+        }
+      }
+    }
+  }
+}

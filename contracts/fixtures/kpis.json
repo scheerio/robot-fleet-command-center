@@ -4,5 +4,9 @@
   "availability": 0.98,
   "utilization": 0.71,
   "alarms_per_hour": 4,
-  "distance_km": 12.3
+  "distance_km": 12.3,
+  "tasks_done": 412,
+  "tasks_per_hour": 412,
+  "time_to_assign_s": 3.4,
+  "energy_per_task_pct": 1.9
 }

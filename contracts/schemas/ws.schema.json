@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rfcc.local/schemas/ws.schema.json",
   "title": "ServerMessage",
-  "description": "Fleet server -> console WebSocket messages. On connect the server sends one snapshot (robots, alarm board, limits), then robots messages about every 100 ms listing only the robots that changed, and an alarms message with the whole board whenever it changes.",
+  "description": "Fleet server -> console WebSocket messages. On connect the server sends one snapshot (robots, alarm board, limits), then robots messages about every 100 ms listing only the robots that changed, and an alarms message with the whole board whenever it changes, and a dispatch message (task queue, recent commands, chargers) whenever that changes.",
   "$defs": {
     "robot": {
       "title": "RobotView",
@@ -36,7 +36,8 @@
         "demo",
         "limits",
         "alarms",
-        "incidents"
+        "incidents",
+        "dispatch"
       ],
       "properties": {
         "type": {
@@ -76,6 +77,9 @@
           "items": {
             "$ref": "#/$defs/incident"
           }
+        },
+        "dispatch": {
+          "$ref": "#/$defs/dispatchState"
         }
       }
     },
@@ -140,7 +144,9 @@
             "OFFLINE",
             "STUCK",
             "ESTOP",
-            "FAULT"
+            "FAULT",
+            "TASK_LATE",
+            "NO_CHARGER"
           ]
         },
         "severity": {
@@ -303,6 +309,133 @@
           }
         }
       }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "robot_id",
+        "kind",
+        "status",
+        "reason",
+        "operator",
+        "task_id",
+        "issued_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^C-[0-9]{4,}$"
+        },
+        "robot_id": {
+          "type": "string",
+          "pattern": "^(AMR|HUM)-[0-9]{2,3}$"
+        },
+        "kind": {
+          "enum": [
+            "ASSIGN_TASK",
+            "PAUSE",
+            "RESUME",
+            "RETURN_TO_DOCK",
+            "CANCEL_TASK",
+            "ESTOP",
+            "CLEAR_ESTOP"
+          ]
+        },
+        "status": {
+          "title": "CommandStatus",
+          "enum": ["issued", "delivered", "accepted", "rejected", "timed_out"],
+          "description": "issued: sent; delivered: the broker has it; accepted / rejected: the robot answered; timed_out: no answer in 10 s"
+        },
+        "reason": {
+          "type": ["string", "null"]
+        },
+        "operator": {
+          "type": "string",
+          "description": "Operator name, or dispatcher"
+        },
+        "task_id": {
+          "type": ["string", "null"]
+        },
+        "issued_at": {
+          "type": "integer"
+        },
+        "updated_at": {
+          "type": "integer"
+        }
+      },
+      "title": "CommandRecord"
+    },
+    "dispatchState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["auto_dispatch", "workload", "tasks", "commands", "chargers", "charge_queue"],
+      "properties": {
+        "auto_dispatch": {
+          "type": "boolean"
+        },
+        "workload": {
+          "type": "number",
+          "description": "Generated order rate multiplier (1 = normal)"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "task.schema.json"
+          },
+          "description": "Queued and active tasks, plus those finished in the last 10 minutes"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/command"
+          },
+          "description": "The most recent commands, newest first"
+        },
+        "chargers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "robot_id"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "robot_id": {
+                "type": ["string", "null"]
+              }
+            }
+          }
+        },
+        "charge_queue": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Robots waiting for a free charger, lowest battery first"
+        }
+      },
+      "title": "DispatchState"
+    },
+    "dispatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "server_time", "dispatch"],
+      "properties": {
+        "type": {
+          "const": "dispatch"
+        },
+        "server_time": {
+          "type": "integer"
+        },
+        "dispatch": {
+          "$ref": "#/$defs/dispatchState"
+        }
+      },
+      "title": "DispatchMessage"
     }
   },
   "oneOf": [
@@ -314,6 +447,9 @@
     },
     {
       "$ref": "#/$defs/alarms"
+    },
+    {
+      "$ref": "#/$defs/dispatch"
     }
   ]
 }

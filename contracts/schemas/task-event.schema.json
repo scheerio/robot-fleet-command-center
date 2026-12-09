@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/task-event.schema.json",
+  "title": "TaskEvent",
+  "description": "Robot -> server, topic fleet/atx1/robots/{id}/tasks, QoS 1: the robot finished or gave up its task.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["task_id", "robot_id", "event", "reason", "t"],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^T-[0-9]{4,}$"
+    },
+    "robot_id": {
+      "type": "string",
+      "pattern": "^(AMR|HUM)-[0-9]{2,3}$"
+    },
+    "event": {
+      "enum": ["done", "failed"]
+    },
+    "reason": {
+      "type": ["string", "null"]
+    },
+    "t": {
+      "type": "integer"
+    }
+  }
+}
