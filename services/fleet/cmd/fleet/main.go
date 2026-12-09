@@ -1,5 +1,6 @@
 // Command fleet is the fleet server: it ingests robot telemetry from MQTT, keeps the live
-// state of the fleet, raises alarms, and streams it all to consoles over WebSockets.
+// state of the fleet, raises alarms, streams it all to consoles over WebSockets, and stores
+// history in TimescaleDB.
 package main
 
 import (
@@ -7,15 +8,21 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/alarms"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/api"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/fleet"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/history"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/hub"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/ingest"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/site"
@@ -38,6 +45,9 @@ func main() {
 	// Demo mode enables fault injection from the console. Off unless asked for.
 	demo := env("FLEET_DEMO", "") == "1"
 	sitePath := env("FLEET_SITE", "../../contracts/site-atx1.json")
+	// The local default matches deploy/compose.dev.yaml. Production sets FLEET_DATABASE_URL.
+	dbURL := env("FLEET_DATABASE_URL", "postgres://fleet:"+url.QueryEscape(env("POSTGRES_PASSWORD", "fleet-dev"))+
+		"@127.0.0.1:5434/fleet")
 
 	floor, err := site.Load(sitePath)
 	if err != nil {
@@ -49,11 +59,75 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// pgxpool connects lazily, so the server starts (and the live view works) even if the
+	// database isn't up yet; history is written once it is.
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		log.Error("bad database URL", "err", err) // never log the URL itself: it has the password
+		os.Exit(1)
+	}
+	defer pool.Close()
+	writer := history.NewWriter(pool, log)
+	queries := history.NewQueries(pool)
+
 	store := fleet.NewStore()
 	engine := alarms.NewEngine(floor)
+	engine.Observe(func(tr alarms.Transition) { writer.AddEvent(history.FromTransition(tr)) })
+
+	var historyReady atomic.Bool
+	prepare := func(ctx context.Context) error {
+		applied, err := history.Migrate(ctx, pool)
+		if err != nil {
+			return err
+		}
+		a, i, err := queries.NextIDs(ctx)
+		if err != nil {
+			return err
+		}
+		engine.ResumeIDs(a, i)
+		historyReady.Store(true)
+		log.Info("history database ready", "migrations_applied", applied, "next_alarm", a+1)
+		return nil
+	}
+	// Try for a few seconds before taking traffic, so alarm ids continue from the history.
+	// If the database is still down, keep trying in the background.
+	first, cancel := context.WithTimeout(ctx, 10*time.Second)
+	if err := prepare(first); err != nil {
+		log.Warn("history database not ready yet; retrying in the background", "err", err)
+		go func() {
+			for wait := 2 * time.Second; ctx.Err() == nil; wait = min(wait*2, 30*time.Second) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(wait):
+				}
+				if err := prepare(ctx); err == nil {
+					return
+				}
+			}
+		}()
+	}
+	cancel()
+
+	var writerDone sync.WaitGroup
+	writerDone.Go(func() { writer.Run(ctx) }) // flushes once more on shutdown
+	go func() {
+		tick := time.NewTicker(30 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				s := writer.Stats()
+				log.Info("history", "rows_written", s.Written, "rows_dropped", s.Dropped, "buffered", s.Buffered,
+					"events", s.Events, "last_flush_ms", s.LastFlush.Milliseconds(), "failed_flushes", s.FailedFlushs)
+			}
+		}
+	}()
+
 	stats := ingest.NewStats()
-	sub := ingest.Connect(broker, store, engine, stats, log)
-	defer sub.Close()
+	sub := ingest.Connect(broker, store, engine, stats, writer.Add, log)
 	go sub.LogSummaries(ctx, 10*time.Second)
 
 	go func() { // OFFLINE for robots that went silent without a Last Will
@@ -74,7 +148,8 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/", api.NewHandler(api.Deps{Stats: stats, BrokerUp: sub.Connected, Alarms: engine,
-		Demo: demo, PublishFault: sub.PublishFault, Log: log}))
+		Demo: demo, PublishFault: sub.PublishFault, Log: log,
+		History: queries, HistoryReady: historyReady.Load, RecordEvent: writer.AddEvent}))
 	mux.Handle("GET /ws", h)
 	srv := &http.Server{
 		Addr:              addr,
@@ -94,4 +169,6 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	sub.Close()
+	writerDone.Wait() // last batch is written before the pool closes
 }

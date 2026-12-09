@@ -23,14 +23,16 @@ type Subscriber struct {
 	store  *fleet.Store
 	engine *alarms.Engine
 	stats  *Stats
+	record func(telemetry.Telemetry) // to the history writer; must not block
 	log    *slog.Logger
 }
 
 // Connect starts connecting in the background and keeps retrying, so the server can start
 // before the broker is up. Subscriptions are (re)made in the on-connect handler, because a
 // reconnect starts a fresh session with no subscriptions.
-func Connect(brokerURL string, store *fleet.Store, engine *alarms.Engine, stats *Stats, log *slog.Logger) *Subscriber {
-	s := &Subscriber{store: store, engine: engine, stats: stats, log: log}
+func Connect(brokerURL string, store *fleet.Store, engine *alarms.Engine, stats *Stats,
+	record func(telemetry.Telemetry), log *slog.Logger) *Subscriber {
+	s := &Subscriber{store: store, engine: engine, stats: stats, record: record, log: log}
 	opts := mqtt.NewClientOptions().
 		AddBroker(brokerURL).
 		SetClientID("fleet-server").
@@ -68,6 +70,7 @@ func (s *Subscriber) onTelemetry(_ mqtt.Client, m mqtt.Message) {
 		return // older than what we have (MQTT QoS 0 can reorder after a reconnect)
 	}
 	s.engine.OnTelemetry(t, now)
+	s.record(t)
 	if s.stats.Record(t.RobotID, now, time.UnixMilli(t.T)) {
 		s.log.Info("first telemetry from robot", "robot", t.RobotID, "model", t.Model, "state", t.State,
 			"x", t.Pose.X, "y", t.Pose.Y, "soc", t.Battery.SOC)

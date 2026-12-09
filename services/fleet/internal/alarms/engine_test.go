@@ -1,6 +1,7 @@
 package alarms
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -379,5 +380,41 @@ func TestBoardOrderAndChangeTracking(t *testing.T) {
 	e.OnTelemetry(low, at(3))
 	if e.TakeChanged() {
 		t.Error("an unchanged alarm should not mark the board changed")
+	}
+}
+
+func TestTransitionsAreObserved(t *testing.T) {
+	e := newEngine(t)
+	e.ResumeIDs(41, 9)
+	var got []string
+	e.Observe(func(tr Transition) {
+		id := ""
+		if tr.Alarm != nil {
+			id = tr.Alarm.ID
+		} else {
+			id = tr.Incident.ID
+		}
+		got = append(got, tr.Kind+" "+id+" "+tr.Actor)
+	})
+	tel := healthy("AMR-01")
+	tel.MotorTempMax = 75
+	e.OnTelemetry(tel, at(0)) // raised yellow
+	tel.MotorTempMax = 90
+	e.OnTelemetry(tel, at(1)) // red
+	tel.MotorTempMax = 40
+	e.OnTelemetry(tel, at(2)) // cleared
+	tel.MotorTempMax = 75
+	e.OnTelemetry(tel, at(3)) // back before the ack: the same alarm re-opens, now yellow (was red)
+	_ = e.Ack("AL-0042", "Ben", at(4))
+	other := healthy("AMR-02")
+	other.MotorTempMax = 75
+	e.OnTelemetry(other, at(5)) // same rule, same zone: incident
+	want := []string{
+		"alarm.raised AL-0042 ", "alarm.severity AL-0042 ", "alarm.cleared AL-0042 ",
+		"alarm.reopened AL-0042 ", "alarm.severity AL-0042 ", "alarm.acked AL-0042 Ben",
+		"alarm.raised AL-0043 ", "incident.opened IN-0010 ",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("transitions:\n got %q\nwant %q", got, want)
 	}
 }

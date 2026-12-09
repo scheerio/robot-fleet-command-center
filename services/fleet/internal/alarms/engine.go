@@ -83,6 +83,15 @@ type Incident struct {
 
 var ErrNotFound = errors.New("not found")
 
+// Transition is one change in an alarm's or incident's life, for the event history.
+type Transition struct {
+	Kind     string // alarm.raised, alarm.severity, alarm.cleared, alarm.reopened, alarm.acked, incident.opened
+	At       time.Time
+	Alarm    *Alarm    // a copy, for alarm.* kinds
+	Incident *Incident // a copy, for incident.opened
+	Actor    string    // operator, for alarm.acked
+}
+
 type robotState struct {
 	last         telemetry.Telemetry
 	lastSeen     time.Time
@@ -104,6 +113,27 @@ type Engine struct {
 	nextAlarm int
 	nextInc   int
 	changed   bool
+	// observe is called (under the engine's lock, so it must not block) for every transition.
+	observe func(Transition)
+}
+
+// Observe registers a function to receive every transition. Set it before use.
+func (e *Engine) Observe(fn func(Transition)) { e.observe = fn }
+
+// ResumeIDs continues numbering after the given alarm and incident numbers, so ids stay
+// unique across restarts.
+func (e *Engine) ResumeIDs(alarm, incident int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.nextAlarm, e.nextInc = max(e.nextAlarm, alarm), max(e.nextInc, incident)
+}
+
+func (e *Engine) emit(kind string, a *Alarm, at time.Time, actor string) {
+	if e.observe == nil {
+		return
+	}
+	c := *a
+	e.observe(Transition{Kind: kind, At: at, Alarm: &c, Actor: actor})
 }
 
 func NewEngine(s *site.Site) *Engine {
@@ -305,6 +335,7 @@ func (e *Engine) set(robotID, rule string, sev Severity, value *float64, msg str
 		if a != nil && a.ClearedAt == nil {
 			a.ClearedAt = &ms
 			e.changed = true
+			e.emit("alarm.cleared", a, now, "")
 			e.removeIfDone(a)
 		}
 		return
@@ -321,6 +352,7 @@ func (e *Engine) set(robotID, rule string, sev Severity, value *float64, msg str
 		}
 		e.board[a.ID], e.open[key] = a, a
 		e.changed = true
+		e.emit("alarm.raised", a, now, "")
 		e.group(a, ms)
 		return
 	}
@@ -328,10 +360,12 @@ func (e *Engine) set(robotID, rule string, sev Severity, value *float64, msg str
 	if a.ClearedAt != nil { // condition is back before anyone acknowledged: re-open
 		a.ClearedAt = nil
 		e.changed = true
+		e.emit("alarm.reopened", a, now, "")
 	}
 	if sev != a.Severity {
 		a.Severity, a.Value, a.Message = sev, value, msg
 		e.changed = true
+		e.emit("alarm.severity", a, now, "")
 	}
 	if sev > a.Peak {
 		a.Peak = sev
@@ -349,6 +383,7 @@ func (e *Engine) ack(a *Alarm, operator string, now time.Time) {
 	ms := now.UnixMilli()
 	a.AckedAt, a.AckedBy = &ms, &operator
 	e.changed = true
+	e.emit("alarm.acked", a, now, operator)
 	e.removeIfDone(a)
 }
 
@@ -400,6 +435,11 @@ func (e *Engine) group(a *Alarm, ms int64) {
 		e.incidents[inc.ID] = inc
 		e.attach(inc, other, ms)
 		e.attach(inc, a, ms)
+		if e.observe != nil {
+			c := *inc
+			c.AlarmIDs, c.RobotIDs = slices.Clone(inc.AlarmIDs), slices.Clone(inc.RobotIDs)
+			e.observe(Transition{Kind: "incident.opened", At: time.UnixMilli(ms), Incident: &c})
+		}
 		return
 	}
 }
