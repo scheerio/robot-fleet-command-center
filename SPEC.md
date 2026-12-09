@@ -383,6 +383,20 @@ Pick a time window; the server returns positions sampled at 1 Hz. The floor map 
 them at 1–60× speed, with alarm and command markers on the timeline. Clicking a marker
 jumps to that moment.
 
+- `GET /api/replay?from=<ms>&to=<ms>`: at most 30 minutes, gzip when the client accepts it
+  (`contracts/schemas/replay.schema.json`). One track per robot, column-oriented (`t`, `x`,
+  `y`, `theta`, `soc` arrays; positions rounded to 1 cm), and state/task as a list of
+  changes rather than repeated per sample.
+- Markers: alarms raised (and escalated to red), injected faults, and operator actions
+  (acknowledgements, assignments, cancels, dispatch pause/resume, commands). Each marker uses
+  a glyph as well as a color.
+- Console: **Replay ▾** in the top bar (last 5, 10 or 30 minutes), and **⏵ Replay** on every
+  alarm and incident (5 minutes either side, starting 30 s before and playing, with the robots
+  involved ringed). Only the map replays: the alarm board, tables and KPIs stay live, and a
+  badged bar above the map shows the replay time and the way back to live. The selected
+  robot's state, task and battery at the replay time show above its live panel. A robot with
+  no sample for 5 s replays as offline, as it does live.
+
 ### KPIs
 
 - tasks per hour
@@ -499,7 +513,7 @@ entry and a commit.
   - A concurrency test: 2 operators assigning the same task at once → exactly one wins.
   - A faulted robot's task is re-queued and picked up by another robot.
 
-### M5 — Replay & incident review
+### M5 — Replay & incident review ✅
 
 - **Replay API**, plus a replay mode on the floor map with a timeline and markers.
 - **Acceptance:** replaying the last 10 minutes matches what happened live, including alarm
@@ -646,3 +660,4 @@ Netlify can't run this (long-lived Go server, MQTT broker, database), so:
 | 2026-12-09 | Stray-task cancels wait 5 s; audit events recorded at the same instant are nudged 1 µs apart                                                                                                                                 | Found in the live run: telemetry can predate a `done` event, which caused needless `CANCEL_TASK`s, and same-instant events read out of order in the log.                                                                                            |
 | 2026-12-09 | Idle robots drive to marked parking spots in the site map (`parking` rects; the nearest free one, claimed before driving)                                                                                                    | Found in the M4 live run: with real dispatch, idle robots waited where they finished, crowding the pack stations, and arriving robots queued behind them (3 STUCK and ~10 TASK_LATE alarms). Real sites have staging areas; the map draws them.     |
 | 2026-12-09 | Each robot's commands are published in order through its own outbox goroutine                                                                                                                                                | One goroutine per command let two quick commands to one robot (PAUSE, RESUME) arrive swapped. Found as a flaky test; different robots still publish in parallel.                                                                                    |
+| 2026-12-09 | Replay: `GET /api/replay` serves at most 30 minutes, column-oriented with state changes run-length encoded, gzip from the standard library; the console replays only the map, the panels stay live                           | A 30-robot, 10-minute window is a few hundred KB before gzip. Keeping the alarm board live means an operator reviewing an incident never misses a new one. No shareable replay links yet (possible in M6).                                          |
