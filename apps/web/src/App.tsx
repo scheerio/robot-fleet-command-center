@@ -4,6 +4,7 @@ import { useFleet } from './fleet/useFleet';
 import { FloorMap } from './map/FloorMap';
 import { AlarmBoard } from './ui/AlarmBoard';
 import { FleetTable } from './ui/FleetTable';
+import { KpiStrip } from './ui/KpiStrip';
 import { RobotPanel } from './ui/RobotPanel';
 import { TopBar } from './ui/TopBar';
 
@@ -39,6 +40,7 @@ export default function App() {
         demo={store.demo}
         selectedId={selectedId}
       />
+      <KpiStrip />
       <main className="grid min-h-0 flex-1 grid-cols-[1fr_440px]">
         <div className="grid min-h-0 grid-rows-[1fr_minmax(9rem,30%)]">
           <FloorMap store={store} selectedId={selectedId} onSelect={setSelectedId} />

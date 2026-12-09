@@ -19,6 +19,8 @@ for (const [schemaFile, outFile] of [
   ['site.schema.json', 'site.ts'],
   ['fault.schema.json', 'fault.ts'],
   ['ack.schema.json', 'ack.ts'],
+  ['history.schema.json', 'history.ts'],
+  ['kpis.schema.json', 'kpis.ts'],
 ]) {
   const ts = await compile(load(schemaFile), '', {
     bannerComment: banner,

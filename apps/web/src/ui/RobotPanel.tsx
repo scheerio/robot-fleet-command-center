@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import type { Alarm, Limit } from '../contracts/ws';
 import { RULE_LABEL, SEVERITY_STYLE } from '../fleet/alarms';
+import { HistoryCharts } from '../history/HistoryCharts';
+import { cx } from './cx';
 import type { Track } from '../fleet/store';
 import { displayState, STATE_STYLE } from '../fleet/states';
 import { zoneAt } from '../site';
@@ -37,9 +40,10 @@ const MODEL_NAME = { AMR: 'Tote AMR', HUM: 'Humanoid' } as const;
 
 /**
  * Live values for the selected robot, each next to its yellow / red limits. A value with an
- * active alarm takes the alarm's color and glyph. History charts arrive in M3.
+ * active alarm takes the alarm's color and glyph. The History tab charts the same channels.
  */
 export function RobotPanel({ track, now, limits, alarms, onClose }: Props) {
+  const [tab, setTab] = useState<'live' | 'history'>('live');
   const t = track.view.telemetry;
   const state = displayState(track.view);
   const style = STATE_STYLE[state];
@@ -99,40 +103,70 @@ export function RobotPanel({ track, now, limits, alarms, onClose }: Props) {
           ✕
         </button>
       </div>
-      {stateAlarms.length > 0 && (
-        <ul className="mb-2 space-y-0.5 text-xs">
-          {stateAlarms.map((a) => (
-            <li key={a.id} style={{ color: SEVERITY_STYLE[a.severity].color }}>
-              <span aria-hidden>{SEVERITY_STYLE[a.severity].glyph} </span>
-              {RULE_LABEL[a.rule]}: {a.message}
-            </li>
-          ))}
-        </ul>
+      <div role="tablist" aria-label="Robot details" className="mb-2 flex gap-1 text-xs">
+        {(['live', 'history'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            id={`tab-${t}`}
+            aria-selected={tab === t}
+            aria-controls={`panel-${t}`}
+            onClick={() => setTab(t)}
+            className={cx(
+              'cursor-pointer rounded px-2 py-0.5',
+              tab === t ? 'bg-accent/15 text-text' : 'text-muted hover:text-text',
+            )}
+          >
+            {t === 'live' ? 'Live' : 'History'}
+          </button>
+        ))}
+      </div>
+      {tab === 'history' ? (
+        <div role="tabpanel" id="panel-history" aria-labelledby="tab-history">
+          <HistoryCharts robotId={t.robot_id} limits={limits} />
+        </div>
+      ) : (
+        <div role="tabpanel" id="panel-live" aria-labelledby="tab-live">
+          {stateAlarms.length > 0 && (
+            <ul className="mb-2 space-y-0.5 text-xs">
+              {stateAlarms.map((a) => (
+                <li key={a.id} style={{ color: SEVERITY_STYLE[a.severity].color }}>
+                  <span aria-hidden>{SEVERITY_STYLE[a.severity].glyph} </span>
+                  {RULE_LABEL[a.rule]}: {a.message}
+                </li>
+              ))}
+            </ul>
+          )}
+          <dl className="grid grid-cols-[auto_1fr_auto] gap-x-3 gap-y-1 text-xs">
+            {rows.map((f) => {
+              const limit = f.channel ? limits.find((l) => l.channel === f.channel) : undefined;
+              const alarm = limit && active.find((a) => a.rule === limit.rule);
+              const sev = alarm ? SEVERITY_STYLE[alarm.severity] : undefined;
+              return (
+                <div key={f.label} className="contents">
+                  <dt className="text-muted">{f.label}</dt>
+                  <dd
+                    className="text-right font-mono"
+                    style={sev ? { color: sev.color } : undefined}
+                  >
+                    {sev && (
+                      <span className="mr-1" title={`${sev.label} alarm`}>
+                        <span aria-hidden>{sev.glyph}</span>
+                        <span className="sr-only">{sev.label} alarm: </span>
+                      </span>
+                    )}
+                    {f.value}
+                  </dd>
+                  <dd className="text-right font-mono text-[10px] leading-4 text-muted">
+                    {limit ? <span title="Yellow / red limits">{limitText(limit)}</span> : null}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </div>
       )}
-      <dl className="grid grid-cols-[auto_1fr_auto] gap-x-3 gap-y-1 text-xs">
-        {rows.map((f) => {
-          const limit = f.channel ? limits.find((l) => l.channel === f.channel) : undefined;
-          const alarm = limit && active.find((a) => a.rule === limit.rule);
-          const sev = alarm ? SEVERITY_STYLE[alarm.severity] : undefined;
-          return (
-            <div key={f.label} className="contents">
-              <dt className="text-muted">{f.label}</dt>
-              <dd className="text-right font-mono" style={sev ? { color: sev.color } : undefined}>
-                {sev && (
-                  <span className="mr-1" title={`${sev.label} alarm`}>
-                    <span aria-hidden>{sev.glyph}</span>
-                    <span className="sr-only">{sev.label} alarm: </span>
-                  </span>
-                )}
-                {f.value}
-              </dd>
-              <dd className="text-right font-mono text-[10px] leading-4 text-muted">
-                {limit ? <span title="Yellow / red limits">{limitText(limit)}</span> : null}
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
     </section>
   );
 }
