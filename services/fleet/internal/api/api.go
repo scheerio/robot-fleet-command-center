@@ -3,6 +3,7 @@ package api
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,6 +80,7 @@ type History interface {
 	RobotHistory(ctx context.Context, robotID string, window time.Duration, to time.Time) (*history.History, error)
 	FleetKPIs(ctx context.Context, window time.Duration, now time.Time) (*history.KPIs, error)
 	Audit(ctx context.Context, limit int, robotID string, operatorOnly bool) (*history.AuditLog, error)
+	Replay(ctx context.Context, from, to time.Time) (*history.Replay, error)
 }
 
 // Tasks is the task manager's operator interface.
@@ -132,6 +134,7 @@ func NewHandler(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/robots/{id}/history", h.robotHistory)
 	mux.HandleFunc("GET /api/kpis", h.kpis)
 	mux.HandleFunc("GET /api/audit", h.audit)
+	mux.HandleFunc("GET /api/replay", h.replay)
 	mux.HandleFunc("POST /api/tasks/{id}/assign", h.taskAction(true))
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", h.taskAction(false))
 	mux.HandleFunc("POST /api/robots/{id}/commands", h.command)
@@ -424,6 +427,58 @@ func (h *handler) kpis(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, k)
+}
+
+func (h *handler) replay(w http.ResponseWriter, r *http.Request) {
+	from, okFrom := msParam(r, "from")
+	to, okTo := msParam(r, "to")
+	switch {
+	case !okFrom || !okTo:
+		writeError(w, http.StatusBadRequest, "from and to are required (Unix ms)")
+		return
+	case !to.After(from):
+		writeError(w, http.StatusBadRequest, "to must be after from")
+		return
+	case to.Sub(from) > history.MaxReplay:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("at most %d minutes per replay", int(history.MaxReplay.Minutes())))
+		return
+	}
+	if !h.historyReady(w) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	rep, err := h.History.Replay(ctx, from, to)
+	if err != nil {
+		h.Log.Warn("replay query failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "replay query failed")
+		return
+	}
+	writeJSONCompressed(w, r, rep)
+}
+
+func msParam(r *http.Request, name string) (time.Time, bool) {
+	v, err := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
+	if err != nil || v <= 0 {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(v), true
+}
+
+// writeJSONCompressed gzips large responses (a replay is ~1 MB of JSON, ~10x smaller gzipped)
+// when the client accepts it. Plain compress/gzip from the standard library.
+func writeJSONCompressed(w http.ResponseWriter, r *http.Request, v any) {
+	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		writeJSON(w, http.StatusOK, v)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Add("Vary", "Accept-Encoding")
+	gz := gzip.NewWriter(w)
+	_ = json.NewEncoder(gz).Encode(v)
+	_ = gz.Close()
 }
 
 func (h *handler) historyReady(w http.ResponseWriter) bool {

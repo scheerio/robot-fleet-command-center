@@ -1,7 +1,10 @@
 package history
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"math"
@@ -302,6 +305,34 @@ func TestPerformanceAt200Robots(t *testing.T) {
 	t.Logf("1-hour chart query over %d rows: worst of 5 = %v", robots*3600, worst)
 	if worst > 300*time.Millisecond {
 		t.Errorf("1-hour chart took %v, want < 300 ms", worst)
+	}
+
+	// Replay: every robot's samples over a window, as JSON (and gzipped, as the API sends it).
+	for _, window := range []time.Duration{10 * time.Minute, MaxReplay} {
+		var worst time.Duration
+		var rep *Replay
+		for range 3 {
+			began := time.Now()
+			r, err := q.Replay(ctx, end.Add(-window), end)
+			if err != nil {
+				t.Fatal(err)
+			}
+			worst, rep = max(worst, time.Since(began)), r
+		}
+		var raw, zipped bytes.Buffer
+		_ = json.NewEncoder(&raw).Encode(rep)
+		gz := gzip.NewWriter(&zipped)
+		_, _ = gz.Write(raw.Bytes())
+		_ = gz.Close()
+		t.Logf("%v replay of %d robots (%d samples): worst of 3 = %v, %.1f MB JSON, %.2f MB gzipped",
+			window, len(rep.Robots), robots*int(window.Seconds()), worst,
+			float64(raw.Len())/1e6, float64(zipped.Len())/1e6)
+		if len(rep.Robots) != robots || len(rep.Robots[0].T) != int(window.Seconds()) {
+			t.Fatalf("replay: %d robots, %d samples each", len(rep.Robots), len(rep.Robots[0].T))
+		}
+		if window == 10*time.Minute && worst > time.Second {
+			t.Errorf("10-minute replay of %d robots took %v, want < 1 s", robots, worst)
+		}
 	}
 }
 

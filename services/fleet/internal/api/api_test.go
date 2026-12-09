@@ -1,6 +1,7 @@
 package api
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -221,6 +222,9 @@ func (f historyFunc) RobotHistory(ctx context.Context, id string, w time.Duratio
 func (f historyFunc) FleetKPIs(ctx context.Context, w time.Duration, now time.Time) (*history.KPIs, error) {
 	return f().FleetKPIs(ctx, w, now)
 }
+func (f historyFunc) Replay(ctx context.Context, from, to time.Time) (*history.Replay, error) {
+	return f().Replay(ctx, from, to)
+}
 func (f historyFunc) Audit(ctx context.Context, limit int, robot string, operatorOnly bool) (*history.AuditLog, error) {
 	return f().Audit(ctx, limit, robot, operatorOnly)
 }
@@ -228,6 +232,13 @@ func (f historyFunc) Audit(ctx context.Context, limit int, robot string, operato
 type fakeHistory struct {
 	window time.Duration
 	audit  string
+	replay string
+}
+
+func (f *fakeHistory) Replay(_ context.Context, from, to time.Time) (*history.Replay, error) {
+	f.replay = fmt.Sprintf("%d-%d", from.UnixMilli(), to.UnixMilli())
+	return &history.Replay{From: from.UnixMilli(), To: to.UnixMilli(), Robots: []history.ReplayTrack{},
+		Markers: []history.ReplayMarker{}}, nil
 }
 
 func (f *fakeHistory) RobotHistory(_ context.Context, id string, w time.Duration, to time.Time) (*history.History, error) {
@@ -408,5 +419,49 @@ func TestRequestFixturesDecode(t *testing.T) {
 		if err := dec.Decode(v); err != nil {
 			t.Errorf("%s: %v", fixture, err)
 		}
+	}
+}
+
+func TestReplayRequests(t *testing.T) {
+	const from = 1_800_000_000_000
+	cases := []struct {
+		query string
+		code  int
+		asked string
+	}{
+		{fmt.Sprintf("?from=%d&to=%d", from, from+600_000), 200, fmt.Sprintf("%d-%d", from, from+600_000)},
+		{fmt.Sprintf("?from=%d&to=%d", from, from+30*60_000), 200, fmt.Sprintf("%d-%d", from, from+30*60_000)},
+		{fmt.Sprintf("?from=%d&to=%d", from, from+30*60_000+1), 400, ""}, // over 30 minutes
+		{fmt.Sprintf("?from=%d&to=%d", from, from), 400, ""},
+		{fmt.Sprintf("?from=%d", from), 400, ""},
+		{"?from=yesterday&to=today", 400, ""},
+	}
+	for _, c := range cases {
+		r := newRig(t, false)
+		fake := &fakeHistory{}
+		r.hist, r.ready = fake, true
+		if rec := r.do("GET", "/api/replay"+c.query, ""); rec.Code != c.code || fake.replay != c.asked {
+			t.Errorf("%q: %d %q, want %d %q (%s)", c.query, rec.Code, fake.replay, c.code, c.asked, rec.Body)
+		}
+	}
+}
+
+func TestReplayIsGzippedWhenAccepted(t *testing.T) {
+	r := newRig(t, false)
+	r.hist, r.ready = &fakeHistory{}, true
+	req := httptest.NewRequest("GET", "/api/replay?from=1800000000000&to=1800000600000", nil)
+	req.Header.Set("Accept-Encoding", "gzip, deflate")
+	rec := httptest.NewRecorder()
+	r.h.ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("headers = %v", rec.Header())
+	}
+	zr, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got history.Replay
+	if err := json.NewDecoder(zr).Decode(&got); err != nil || got.To != 1800000600000 {
+		t.Errorf("decoded %+v, %v", got, err)
 	}
 }
