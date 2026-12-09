@@ -18,8 +18,10 @@ import (
 	"time"
 
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/alarms"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/dispatch"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/history"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/ingest"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/tasks"
 )
 
 // StatusResponse is GET /api/status.
@@ -42,7 +44,29 @@ type FaultRequest struct {
 	Zone    string `json:"zone,omitempty"`
 }
 
+// TaskActionRequest is the body of the assign and cancel endpoints (task-action.schema.json).
+type TaskActionRequest struct {
+	Operator string `json:"operator"`
+	Version  int    `json:"version"`
+	RobotID  string `json:"robot_id,omitempty"`
+}
+
+// CommandRequest is the body of POST /api/robots/{id}/commands (command-request.schema.json).
+type CommandRequest struct {
+	Operator string `json:"operator"`
+	Command  string `json:"command"`
+	Confirm  string `json:"confirm,omitempty"`
+}
+
+// DispatchControlRequest is the body of POST /api/dispatch (dispatch-control.schema.json).
+type DispatchControlRequest struct {
+	Operator     string   `json:"operator"`
+	AutoDispatch *bool    `json:"auto_dispatch,omitempty"`
+	Workload     *float64 `json:"workload,omitempty"`
+}
+
 var (
+	taskID  = regexp.MustCompile(`^T-[0-9]{4,}$`)
 	Faults  = []string{"MOTOR_OVERHEAT", "BATTERY_DEGRADATION", "LOCALIZATION_LOSS", "BLOCKED_AISLE", "AP_FAILURE", "BUMPER_ESTOP", "ROBOT_CRASH"}
 	robotID = regexp.MustCompile(`^(AMR|HUM)-[0-9]{2,3}$`)
 )
@@ -54,6 +78,16 @@ const FaultCooldown = time.Second
 type History interface {
 	RobotHistory(ctx context.Context, robotID string, window time.Duration, to time.Time) (*history.History, error)
 	FleetKPIs(ctx context.Context, window time.Duration, now time.Time) (*history.KPIs, error)
+	Audit(ctx context.Context, limit int, robotID string, operatorOnly bool) (*history.AuditLog, error)
+}
+
+// Tasks is the task manager's operator interface.
+type Tasks interface {
+	Assign(ctx context.Context, taskID, robotID string, version int, operator string) (dispatch.Task, error)
+	Cancel(ctx context.Context, taskID string, version int, operator string) (dispatch.Task, error)
+	Command(ctx context.Context, robotID, kind, operator string) (tasks.Command, error)
+	SetAutoDispatch(ctx context.Context, on bool, operator string) error
+	SetWorkload(ctx context.Context, w float64, operator string) error
 }
 
 // Deps is everything the handlers need. Functions instead of concrete types keep tests free
@@ -72,6 +106,8 @@ type Deps struct {
 	HistoryReady func() bool
 	// RecordEvent stores an event (e.g. an injected fault) in the history. May be nil.
 	RecordEvent func(history.Event)
+	// Tasks runs tasks and commands. Its calls return tasks.ErrNotReady until it has started.
+	Tasks Tasks
 }
 
 type handler struct {
@@ -95,6 +131,11 @@ func NewHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/incidents/{id}/ack", h.ack(d.Alarms.AckIncident, "incident"))
 	mux.HandleFunc("GET /api/robots/{id}/history", h.robotHistory)
 	mux.HandleFunc("GET /api/kpis", h.kpis)
+	mux.HandleFunc("GET /api/audit", h.audit)
+	mux.HandleFunc("POST /api/tasks/{id}/assign", h.taskAction(true))
+	mux.HandleFunc("POST /api/tasks/{id}/cancel", h.taskAction(false))
+	mux.HandleFunc("POST /api/robots/{id}/commands", h.command)
+	mux.HandleFunc("POST /api/dispatch", h.dispatchControl)
 	if d.Demo {
 		// Demo endpoints don't exist at all outside demo mode (SPEC §13).
 		mux.HandleFunc("POST /api/demo/faults", h.fault)
@@ -122,9 +163,7 @@ func (h *handler) ack(fn func(id, operator string, now time.Time) error, kind st
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		req.Operator = strings.TrimSpace(req.Operator)
-		if n := len([]rune(req.Operator)); n < 1 || n > 40 {
-			writeError(w, http.StatusBadRequest, "operator must be 1-40 characters")
+		if !validOperator(w, &req.Operator) {
 			return
 		}
 		id := r.PathValue("id")
@@ -135,7 +174,7 @@ func (h *handler) ack(fn func(id, operator string, now time.Time) error, kind st
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		// The audit log for now; M3 moves it into the database.
+		// The alarm engine records the ack in the events table (the audit log); this is the log line.
 		h.Log.Info("audit: acknowledged", "kind", kind, "id", id, "operator", req.Operator)
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -181,6 +220,170 @@ func (h *handler) fault(w http.ResponseWriter, r *http.Request) {
 			Details: map[string]any{"fault": req.Fault, "zone": req.Zone}})
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+func validOperator(w http.ResponseWriter, op *string) bool {
+	*op = strings.TrimSpace(*op)
+	if n := len([]rune(*op)); n < 1 || n > 40 {
+		writeError(w, http.StatusBadRequest, "operator must be 1-40 characters")
+		return false
+	}
+	return true
+}
+
+// taskError maps the task manager's errors to HTTP statuses.
+func taskError(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, tasks.ErrNotFound):
+		code = http.StatusNotFound
+	case errors.Is(err, tasks.ErrConflict), errors.Is(err, tasks.ErrRefused), errors.Is(err, tasks.ErrRobotBusy):
+		code = http.StatusConflict // the state changed or doesn't allow it: refresh and decide again
+	case errors.Is(err, tasks.ErrRejected):
+		code = http.StatusUnprocessableEntity // the dispatch rules say no; the message says why
+	case errors.Is(err, tasks.ErrNotReady):
+		w.Header().Set("Retry-After", "5")
+		code = http.StatusServiceUnavailable
+	}
+	msg := err.Error()
+	if errors.Is(err, tasks.ErrRejected) || errors.Is(err, tasks.ErrRefused) {
+		_, msg, _ = strings.Cut(msg, ": ") // drop the "rejected: " / "refused: " prefix
+	}
+	writeError(w, code, msg)
+}
+
+func (h *handler) taskAction(assign bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		var req TaskActionRequest
+		switch err := decodeStrict(r, &req); {
+		case err != nil:
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		case !taskID.MatchString(id):
+			writeError(w, http.StatusBadRequest, "bad task id")
+			return
+		case !validOperator(w, &req.Operator):
+			return
+		case req.Version < 1:
+			writeError(w, http.StatusBadRequest, "version is required")
+			return
+		case assign && !robotID.MatchString(req.RobotID):
+			writeError(w, http.StatusBadRequest, "robot_id is required")
+			return
+		case !assign && req.RobotID != "":
+			writeError(w, http.StatusBadRequest, "cancel takes no robot_id")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+		var t dispatch.Task
+		var err error
+		if assign {
+			t, err = h.Tasks.Assign(ctx, id, req.RobotID, req.Version, req.Operator)
+		} else {
+			t, err = h.Tasks.Cancel(ctx, id, req.Version, req.Operator)
+		}
+		if err != nil {
+			taskError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	}
+}
+
+func (h *handler) command(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req CommandRequest
+	switch err := decodeStrict(r, &req); {
+	case err != nil:
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	case !robotID.MatchString(id):
+		writeError(w, http.StatusBadRequest, "bad robot id")
+		return
+	case !validOperator(w, &req.Operator):
+		return
+	case !slices.Contains(tasks.OperatorCommands, req.Command):
+		writeError(w, http.StatusBadRequest, "unknown command")
+		return
+	case req.Command == "CLEAR_ESTOP" && req.Confirm != id:
+		// Releasing an e-stop lets a robot move again: make the operator type which one.
+		writeError(w, http.StatusBadRequest, "to clear an e-stop, type the robot id ("+id+") to confirm")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	c, err := h.Tasks.Command(ctx, id, req.Command, req.Operator)
+	if err != nil {
+		taskError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, c)
+}
+
+func (h *handler) dispatchControl(w http.ResponseWriter, r *http.Request) {
+	var req DispatchControlRequest
+	switch err := decodeStrict(r, &req); {
+	case err != nil:
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	case !validOperator(w, &req.Operator):
+		return
+	case req.AutoDispatch == nil && req.Workload == nil:
+		writeError(w, http.StatusBadRequest, "set auto_dispatch or workload")
+		return
+	case req.Workload != nil && !h.Demo:
+		writeError(w, http.StatusForbidden, "workload can only be changed in demo mode")
+		return
+	case req.Workload != nil && (*req.Workload < 0 || *req.Workload > 3):
+		writeError(w, http.StatusBadRequest, "workload must be 0-3")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	if req.AutoDispatch != nil {
+		if err := h.Tasks.SetAutoDispatch(ctx, *req.AutoDispatch, req.Operator); err != nil {
+			taskError(w, err)
+			return
+		}
+	}
+	if req.Workload != nil {
+		if err := h.Tasks.SetWorkload(ctx, *req.Workload, req.Operator); err != nil {
+			taskError(w, err)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) audit(w http.ResponseWriter, r *http.Request) {
+	limit, ok := intParam(w, r, "limit", 100, 1, 500)
+	if !ok {
+		return
+	}
+	robot := r.URL.Query().Get("robot_id")
+	if robot != "" && !robotID.MatchString(robot) {
+		writeError(w, http.StatusBadRequest, "bad robot_id")
+		return
+	}
+	scope := r.URL.Query().Get("scope")
+	if scope != "" && scope != "operator" && scope != "all" {
+		writeError(w, http.StatusBadRequest, "scope must be operator or all")
+		return
+	}
+	if !h.historyReady(w) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	log, err := h.History.Audit(ctx, limit, robot, scope != "all")
+	if err != nil {
+		h.Log.Warn("audit query failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "audit query failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, log)
 }
 
 // queryTimeout bounds every history query, so a slow database can't pile up requests.

@@ -418,3 +418,34 @@ func TestTransitionsAreObserved(t *testing.T) {
 		t.Errorf("transitions:\n got %q\nwant %q", got, want)
 	}
 }
+
+func TestExternalConditions(t *testing.T) {
+	cases := []struct {
+		name  string
+		rule  string
+		steps []Severity
+		want  []bool // on the board after each step
+	}{
+		{"TASK_LATE raises and clears like any alarm", TaskLate, []Severity{Yellow, OK}, []bool{true, true}},
+		{"NO_CHARGER stays until acknowledged", NoCharger, []Severity{OK, Yellow, OK}, []bool{false, true, true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEngine(t)
+			e.OnTelemetry(healthy("AMR-01"), at(0))
+			for i, sev := range c.steps {
+				e.SetCondition("AMR-01", c.rule, sev, "dispatcher says so", at(float64(i+1)))
+				if got := onBoard(e, "AMR-01", c.rule) != nil; got != c.want[i] {
+					t.Fatalf("step %d: on board = %v, want %v", i, got, c.want[i])
+				}
+			}
+			a := onBoard(e, "AMR-01", c.rule)
+			if a.ClearedAt == nil || a.Zone == nil || *a.Zone != "A" {
+				t.Errorf("want a cleared alarm in zone A, got %+v", a)
+			}
+			if err := e.Ack(a.ID, "Ben", at(9)); err != nil || onBoard(e, "AMR-01", c.rule) != nil {
+				t.Errorf("acked and cleared: should leave the board (err %v)", err)
+			}
+		})
+	}
+}

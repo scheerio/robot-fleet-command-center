@@ -13,6 +13,9 @@ const (
 	Stuck        = "STUCK"
 	EStop        = "ESTOP"
 	Fault        = "FAULT"
+	// Raised by the dispatcher (tasks package) through SetCondition.
+	TaskLate  = "TASK_LATE"  // task running more than 2x its estimate
+	NoCharger = "NO_CHARGER" // needs charge, no dock free for 5 min
 )
 
 // Limit is one row of the "limits database": the thresholds for one telemetry channel.

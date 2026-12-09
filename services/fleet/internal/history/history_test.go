@@ -5,12 +5,14 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/contracttest"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/dbtest"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/telemetry"
 )
@@ -305,4 +307,83 @@ func TestPerformanceAt200Robots(t *testing.T) {
 
 func robotID(i int) string {
 	return "AMR-" + string(rune('0'+i/100)) + string(rune('0'+i/10%10)) + string(rune('0'+i%10))
+}
+
+func TestTaskKPIs(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	now := time.Now()
+	ins := func(id, kind, status string, created, assigned, finished time.Duration, energy any) {
+		t.Helper()
+		var fin any
+		if finished > 0 {
+			fin = now.Add(-finished)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO tasks (id, kind, priority, status, version, robot_id, dropoff,
+			work_s, created_at, assigned_at, finished_at, created_by, energy_pct)
+			VALUES ($1, $2, 'P2', $3, 3, NULL, '{"label":"PK-1","x":1,"y":1}', 8, $4, $5, $6, 'test', $7)`,
+			id, kind, status, now.Add(-created), now.Add(-assigned), fin, energy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ins("T-0001", "MOVE_TOTE", "done", 30*time.Minute, 30*time.Minute-2*time.Second, 28*time.Minute, 1.5)
+	ins("T-0002", "PICK", "done", 20*time.Minute, 20*time.Minute-4*time.Second, 18*time.Minute, 2.5)
+	ins("T-0003", "MOVE_TOTE", "failed", 10*time.Minute, 10*time.Minute-6*time.Second, 9*time.Minute, nil)
+	ins("T-0004", "CHARGE", "done", 10*time.Minute, 10*time.Minute, 5*time.Minute, nil) // not work
+	ins("T-0005", "MOVE_TOTE", "done", 3*time.Hour, 3*time.Hour, 2*time.Hour, 9.0)      // too old
+	k, err := NewQueries(pool).FleetKPIs(ctx, 30*time.Minute+time.Second, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.TasksDone != 2 || math.Abs(k.TasksPerHour-4) > 0.01 {
+		t.Errorf("tasks done %d (%v/h), want 2 (4/h)", k.TasksDone, k.TasksPerHour)
+	}
+	if k.TimeToAssignS == nil || *k.TimeToAssignS != 4 {
+		t.Errorf("time to assign = %v, want 4 s (2, 4, 6)", k.TimeToAssignS)
+	}
+	if k.EnergyPerTaskPct == nil || *k.EnergyPerTaskPct != 2 {
+		t.Errorf("energy per task = %v, want 2 %%", k.EnergyPerTaskPct)
+	}
+}
+
+func TestAudit(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	w := NewWriter(pool, quiet)
+	at := time.Now().Add(-time.Minute)
+	ev := func(kind, robot, ref, actor string, details map[string]any) {
+		at = at.Add(time.Second)
+		w.AddEvent(Event{Time: at, Kind: kind, RobotID: robot, Ref: ref, Actor: actor, Details: details})
+	}
+	ev("alarm.raised", "AMR-01", "AL-0001", "", map[string]any{"message": "Battery 24 %"}) // not audit
+	ev("alarm.acked", "AMR-01", "AL-0001", "Ben", map[string]any{"message": "Battery 24 %"})
+	ev("task.assigned", "AMR-02", "T-0001", "dispatcher", map[string]any{"summary": "dispatcher assigned T-0001 to AMR-02"})
+	ev("command.issued", "AMR-02", "C-0001", "Ana", map[string]any{"summary": "Ana: Pause → AMR-02"})
+	ev("command.accepted", "AMR-02", "C-0001", "AMR-02", map[string]any{"summary": "AMR-02 accepted C-0001 (Pause)"})
+	ev("fault.injected", "", "", "", map[string]any{"fault": "AP_FAILURE"})
+	w.Flush(ctx)
+	q := NewQueries(pool)
+
+	all, err := q.Audit(ctx, 50, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range all.Entries {
+		got = append(got, e.Summary)
+	}
+	want := []string{"Demo controls injected AP_FAILURE on a random target", "AMR-02 accepted C-0001 (Pause)",
+		"Ana: Pause → AMR-02", "dispatcher assigned T-0001 to AMR-02", "Ben acknowledged AL-0001 on AMR-01: Battery 24 %"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("all:\n got %q\nwant %q", got, want)
+	}
+	people, _ := q.Audit(ctx, 50, "", true)
+	if len(people.Entries) != 2 || people.Entries[0].Actor != "Ana" || people.Entries[1].Actor != "Ben" {
+		t.Errorf("operator scope = %+v", people.Entries)
+	}
+	one, _ := q.Audit(ctx, 1, "AMR-02", false)
+	if len(one.Entries) != 1 || one.Entries[0].Ref == nil || *one.Entries[0].Ref != "C-0001" {
+		t.Errorf("robot filter + limit = %+v", one.Entries)
+	}
+	contracttest.ValidateValue(t, contracttest.Schema(t, "audit.schema.json"), all)
 }

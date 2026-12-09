@@ -15,7 +15,9 @@ import (
 
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/alarms"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/contracttest"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/dispatch"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/fleet"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/tasks"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/telemetry"
 )
 
@@ -104,6 +106,45 @@ func TestSnapshotThenDeltas(t *testing.T) {
 	msg := read(t, conn)
 	if msg["type"] != "alarms" || len(msg["alarms"].([]any)) != 1 {
 		t.Fatalf("alarms message = %v", msg)
+	}
+}
+
+// fakeDispatch is a task view the test controls.
+type fakeDispatch struct {
+	view    *tasks.View
+	changed bool
+}
+
+func (d *fakeDispatch) View() *tasks.View { return d.view }
+func (d *fakeDispatch) TakeChanged() bool { c := d.changed; d.changed = false; return c }
+
+func TestDispatchStateIsSentWhole(t *testing.T) {
+	d := &fakeDispatch{}
+	c := cfg("localhost:5273")
+	c.Dispatch = d
+	h := New(fleet.NewStore(), &fakeBoard{}, c, quietLog())
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	conn, _, err := dial(t, srv, "http://localhost:5273")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	// Before the task manager is up: an empty (but valid) dispatch state.
+	snap := read(t, conn)
+	if disp := snap["dispatch"].(map[string]any); len(disp["tasks"].([]any)) != 0 {
+		t.Fatalf("snapshot dispatch = %v", disp)
+	}
+	robot := "AMR-01"
+	d.view = &tasks.View{AutoDispatch: true, Workload: 1, Commands: []tasks.Command{},
+		Chargers: []tasks.Charger{{ID: "CH-1", RobotID: &robot}}, ChargeQueue: []string{},
+		Tasks: []dispatch.Task{{ID: "T-0001", Kind: dispatch.KindMoveTote, Priority: "P2", Status: dispatch.StatusQueued,
+			Version: 1, Dropoff: telemetry.Location{Label: "PK-1", X: 12.5, Y: 4.5}, CreatedAt: 1, CreatedBy: "generator"}}}
+	d.changed = true
+	h.Flush()
+	msg := read(t, conn) // read() validates against ws.schema.json
+	if msg["type"] != "dispatch" || len(msg["dispatch"].(map[string]any)["tasks"].([]any)) != 1 {
+		t.Fatalf("dispatch message = %v", msg)
 	}
 }
 

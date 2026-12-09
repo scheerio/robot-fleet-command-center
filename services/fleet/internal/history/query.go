@@ -135,6 +135,11 @@ type KPIs struct {
 	Utilization   *float64 `json:"utilization"`
 	AlarmsPerHour float64  `json:"alarms_per_hour"`
 	DistanceKm    float64  `json:"distance_km"`
+	// Task KPIs count PICK and MOVE_TOTE work (not charging).
+	TasksDone        int      `json:"tasks_done"`
+	TasksPerHour     float64  `json:"tasks_per_hour"`
+	TimeToAssignS    *float64 `json:"time_to_assign_s"`    // mean created -> assigned
+	EnergyPerTaskPct *float64 `json:"energy_per_task_pct"` // mean battery used per finished task
 }
 
 // FleetKPIs summarizes the last `window` from the 1-minute aggregate and the events table.
@@ -181,6 +186,24 @@ func (q *Queries) FleetKPIs(ctx context.Context, window time.Duration, now time.
 		return nil, err
 	}
 	k.AlarmsPerHour = round(float64(raised) / window.Hours())
+
+	// Time to assign is measured on the latest assignment (a requeued task's clock restarts
+	// at its creation, so requeues show up as slower assignment, which they are).
+	if err := q.pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM tasks WHERE kind <> 'CHARGE' AND status = 'done' AND finished_at >= $1 AND finished_at <= $2),
+		       (SELECT avg(extract(epoch FROM assigned_at - created_at)) FROM tasks
+		         WHERE kind <> 'CHARGE' AND assigned_at >= $1 AND assigned_at <= $2),
+		       (SELECT avg(energy_pct) FROM tasks
+		         WHERE kind <> 'CHARGE' AND status = 'done' AND finished_at >= $1 AND finished_at <= $2)`,
+		from, now).Scan(&k.TasksDone, &k.TimeToAssignS, &k.EnergyPerTaskPct); err != nil {
+		return nil, err
+	}
+	k.TasksPerHour = round(float64(k.TasksDone) / window.Hours())
+	for _, p := range []*float64{k.TimeToAssignS, k.EnergyPerTaskPct} {
+		if p != nil {
+			*p = round(*p)
+		}
+	}
 	return k, nil
 }
 

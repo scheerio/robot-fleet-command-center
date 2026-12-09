@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -18,9 +19,11 @@ import (
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/alarms"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/contracttest"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/dbtest"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/dispatch"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/history"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/ingest"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/site"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/tasks"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/telemetry"
 )
 
@@ -34,6 +37,34 @@ type rig struct {
 	events    []history.Event
 	hist      History
 	ready     bool
+	tasks     *fakeTasks
+}
+
+// fakeTasks records what the API asked the task manager and answers with err.
+type fakeTasks struct {
+	calls []string
+	err   error
+}
+
+func (f *fakeTasks) Assign(_ context.Context, task, robot string, v int, op string) (dispatch.Task, error) {
+	f.calls = append(f.calls, fmt.Sprintf("assign %s %s v%d %s", task, robot, v, op))
+	return dispatch.Task{ID: task}, f.err
+}
+func (f *fakeTasks) Cancel(_ context.Context, task string, v int, op string) (dispatch.Task, error) {
+	f.calls = append(f.calls, fmt.Sprintf("cancel %s v%d %s", task, v, op))
+	return dispatch.Task{ID: task}, f.err
+}
+func (f *fakeTasks) Command(_ context.Context, robot, kind, op string) (tasks.Command, error) {
+	f.calls = append(f.calls, fmt.Sprintf("command %s %s %s", robot, kind, op))
+	return tasks.Command{ID: "C-0001", RobotID: robot, Kind: kind, Status: "issued", Operator: op}, f.err
+}
+func (f *fakeTasks) SetAutoDispatch(_ context.Context, on bool, op string) error {
+	f.calls = append(f.calls, fmt.Sprintf("auto %v %s", on, op))
+	return f.err
+}
+func (f *fakeTasks) SetWorkload(_ context.Context, w float64, op string) error {
+	f.calls = append(f.calls, fmt.Sprintf("workload %g %s", w, op))
+	return f.err
 }
 
 func newRig(t *testing.T, demo bool) *rig {
@@ -42,13 +73,15 @@ func newRig(t *testing.T, demo bool) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{stats: ingest.NewStats(), engine: alarms.NewEngine(s), now: time.UnixMilli(1_800_000_000_000)}
+	r := &rig{stats: ingest.NewStats(), engine: alarms.NewEngine(s), now: time.UnixMilli(1_800_000_000_000),
+		tasks: &fakeTasks{}}
 	r.h = NewHandler(Deps{
 		Stats: r.stats, BrokerUp: func() bool { return true }, Alarms: r.engine, Demo: demo,
 		PublishFault: func(b []byte) error { r.published = append(r.published, b); return r.pubErr },
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return r.now },
 		History: historyFunc(func() History { return r.hist }), HistoryReady: func() bool { return r.ready },
 		RecordEvent: func(e history.Event) { r.events = append(r.events, e) },
+		Tasks:       r.tasks,
 	})
 	return r
 }
@@ -188,8 +221,14 @@ func (f historyFunc) RobotHistory(ctx context.Context, id string, w time.Duratio
 func (f historyFunc) FleetKPIs(ctx context.Context, w time.Duration, now time.Time) (*history.KPIs, error) {
 	return f().FleetKPIs(ctx, w, now)
 }
+func (f historyFunc) Audit(ctx context.Context, limit int, robot string, operatorOnly bool) (*history.AuditLog, error) {
+	return f().Audit(ctx, limit, robot, operatorOnly)
+}
 
-type fakeHistory struct{ window time.Duration }
+type fakeHistory struct {
+	window time.Duration
+	audit  string
+}
 
 func (f *fakeHistory) RobotHistory(_ context.Context, id string, w time.Duration, to time.Time) (*history.History, error) {
 	f.window = w
@@ -198,6 +237,10 @@ func (f *fakeHistory) RobotHistory(_ context.Context, id string, w time.Duration
 func (f *fakeHistory) FleetKPIs(_ context.Context, w time.Duration, _ time.Time) (*history.KPIs, error) {
 	f.window = w
 	return &history.KPIs{WindowMinutes: int(w.Minutes())}, nil
+}
+func (f *fakeHistory) Audit(_ context.Context, limit int, robot string, operatorOnly bool) (*history.AuditLog, error) {
+	f.audit = fmt.Sprintf("%d %s %v", limit, robot, operatorOnly)
+	return &history.AuditLog{Entries: []history.AuditEntry{}}, nil
 }
 
 func TestHistoryEndpointsValidateInput(t *testing.T) {
@@ -269,5 +312,101 @@ func TestHistoryResponsesMatchContracts(t *testing.T) {
 			t.Fatalf("%s: %d %s", c.path, rec.Code, rec.Body)
 		}
 		contracttest.Validate(t, contracttest.Schema(t, c.schema), rec.Body.Bytes())
+	}
+}
+
+func TestTaskAndCommandRequests(t *testing.T) {
+	cases := []struct {
+		name, method, path, body string
+		demo                     bool
+		code                     int
+		call                     string // what the task manager was asked ("" = nothing)
+	}{
+		{"assign", "POST", "/api/tasks/T-0042/assign", `{"operator":" Ben ","version":3,"robot_id":"AMR-07"}`, false, 200, "assign T-0042 AMR-07 v3 Ben"},
+		{"assign needs a robot", "POST", "/api/tasks/T-0042/assign", `{"operator":"Ben","version":3}`, false, 400, ""},
+		{"assign needs the version seen", "POST", "/api/tasks/T-0042/assign", `{"operator":"Ben","robot_id":"AMR-07"}`, false, 400, ""},
+		{"bad task id", "POST", "/api/tasks/42/assign", `{"operator":"Ben","version":1,"robot_id":"AMR-07"}`, false, 400, ""},
+		{"no operator", "POST", "/api/tasks/T-0042/cancel", `{"operator":"","version":1}`, false, 400, ""},
+		{"cancel", "POST", "/api/tasks/T-0042/cancel", `{"operator":"Ben","version":1}`, false, 200, "cancel T-0042 v1 Ben"},
+		{"cancel takes no robot", "POST", "/api/tasks/T-0042/cancel", `{"operator":"Ben","version":1,"robot_id":"AMR-07"}`, false, 400, ""},
+		{"pause", "POST", "/api/robots/AMR-07/commands", `{"operator":"Ben","command":"PAUSE"}`, false, 202, "command AMR-07 PAUSE Ben"},
+		{"unknown command", "POST", "/api/robots/AMR-07/commands", `{"operator":"Ben","command":"SELF_DESTRUCT"}`, false, 400, ""},
+		{"assign is not an operator command", "POST", "/api/robots/AMR-07/commands", `{"operator":"Ben","command":"ASSIGN_TASK"}`, false, 400, ""},
+		{"clear e-stop needs the typed robot id", "POST", "/api/robots/AMR-07/commands", `{"operator":"Ben","command":"CLEAR_ESTOP","confirm":"AMR-01"}`, false, 400, ""},
+		{"clear e-stop confirmed", "POST", "/api/robots/AMR-07/commands", `{"operator":"Ben","command":"CLEAR_ESTOP","confirm":"AMR-07"}`, false, 202, "command AMR-07 CLEAR_ESTOP Ben"},
+		{"pause auto-dispatch", "POST", "/api/dispatch", `{"operator":"Ben","auto_dispatch":false}`, false, 204, "auto false Ben"},
+		{"workload outside demo mode", "POST", "/api/dispatch", `{"operator":"Ben","workload":2}`, false, 403, ""},
+		{"workload in demo mode", "POST", "/api/dispatch", `{"operator":"Ben","workload":2}`, true, 204, "workload 2 Ben"},
+		{"workload out of range", "POST", "/api/dispatch", `{"operator":"Ben","workload":9}`, true, 400, ""},
+		{"dispatch needs something to do", "POST", "/api/dispatch", `{"operator":"Ben"}`, false, 400, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.demo)
+			rec := r.do(c.method, c.path, c.body)
+			if rec.Code != c.code {
+				t.Fatalf("status %d (%s), want %d", rec.Code, rec.Body, c.code)
+			}
+			if got := strings.Join(r.tasks.calls, "; "); got != c.call {
+				t.Errorf("task manager got %q, want %q", got, c.call)
+			}
+		})
+	}
+}
+
+func TestTaskErrorsMapToStatuses(t *testing.T) {
+	cases := []struct {
+		err  error
+		code int
+		msg  string
+	}{
+		{fmt.Errorf("%w: task T-0042", tasks.ErrNotFound), 404, "not found: task T-0042"},
+		{fmt.Errorf("%w: T-0042 changed (now version 4, you saw 3)", tasks.ErrConflict), 409, "changed"},
+		{fmt.Errorf("%w: AMR-07 is offline", tasks.ErrRefused), 409, "AMR-07 is offline"},
+		{fmt.Errorf("%w: AMR-07 needs charging", tasks.ErrRejected), 422, "AMR-07 needs charging"},
+		{tasks.ErrNotReady, 503, "not ready"},
+	}
+	for _, c := range cases {
+		r := newRig(t, false)
+		r.tasks.err = c.err
+		rec := r.do("POST", "/api/tasks/T-0042/assign", `{"operator":"Ben","version":3,"robot_id":"AMR-07"}`)
+		var body map[string]string
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != c.code || !strings.Contains(body["error"], c.msg) || strings.HasPrefix(body["error"], "rejected") {
+			t.Errorf("%v: got %d %q, want %d %q", c.err, rec.Code, body["error"], c.code, c.msg)
+		}
+	}
+}
+
+func TestAuditRequests(t *testing.T) {
+	cases := []struct {
+		query string
+		code  int
+		asked string
+	}{
+		{"", 200, "100  true"},
+		{"?scope=all&limit=20&robot_id=AMR-07", 200, "20 AMR-07 false"},
+		{"?scope=everyone", 400, ""},
+		{"?limit=0", 400, ""},
+		{"?robot_id=robot", 400, ""},
+	}
+	for _, c := range cases {
+		r := newRig(t, false)
+		fake := &fakeHistory{}
+		r.hist, r.ready = fake, true
+		if rec := r.do("GET", "/api/audit"+c.query, ""); rec.Code != c.code || fake.audit != c.asked {
+			t.Errorf("%q: %d %q, want %d %q", c.query, rec.Code, fake.audit, c.code, c.asked)
+		}
+	}
+}
+
+func TestRequestFixturesDecode(t *testing.T) {
+	for fixture, v := range map[string]any{"command-request.json": &CommandRequest{},
+		"task-action.json": &TaskActionRequest{}, "dispatch-control.json": &DispatchControlRequest{}} {
+		dec := json.NewDecoder(strings.NewReader(string(contracttest.Fixture(t, fixture))))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(v); err != nil {
+			t.Errorf("%s: %v", fixture, err)
+		}
 	}
 }

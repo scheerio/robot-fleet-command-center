@@ -173,6 +173,15 @@ func (e *Engine) OnTelemetry(t telemetry.Telemetry, now time.Time) {
 		fmt.Sprintf("No progress for %.0f s while navigating%s", stuckFor.Seconds(), codes(t)), now)
 }
 
+// SetCondition raises (sev Yellow or Red) or clears (OK) a rule evaluated outside the engine,
+// such as TASK_LATE and NO_CHARGER, which only the dispatcher can judge. The alarm then has
+// the same lifecycle as any other: latching peak, ack, re-open, incidents.
+func (e *Engine) SetCondition(robotID, rule string, sev Severity, msg string, now time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.set(robotID, rule, sev, nil, msg, now)
+}
+
 // OnStatus handles the retained online/offline message (offline = the robot's Last Will).
 func (e *Engine) OnStatus(robotID string, online bool, now time.Time) {
 	e.mu.Lock()

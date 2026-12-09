@@ -4,6 +4,9 @@
 // interval (100 ms) listing only the robots that changed. Batching like this keeps the message
 // rate fixed no matter how many robots there are, at the cost of up to 100 ms extra latency.
 //
+// The alarm board and the dispatch state (task queue, recent commands, chargers) are small
+// too, so each is sent whole, as an "alarms" or "dispatch" message, whenever it changes.
+//
 // The alarm board is small (dozens of entries at most), so whenever it changes the hub sends
 // the whole board in one "alarms" message rather than diffs. Simpler for the browser, and a
 // missed message can't leave it with a wrong board.
@@ -24,7 +27,9 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/alarms"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/dispatch"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/fleet"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/tasks"
 )
 
 const (
@@ -41,6 +46,19 @@ type snapshotMsg struct {
 	Limits     []alarms.Limit    `json:"limits"`
 	Alarms     []alarms.Alarm    `json:"alarms"`
 	Incidents  []alarms.Incident `json:"incidents"`
+	Dispatch   *tasks.View       `json:"dispatch"`
+}
+
+type dispatchMsg struct {
+	Type       string      `json:"type"`
+	ServerTime int64       `json:"server_time"`
+	Dispatch   *tasks.View `json:"dispatch"`
+}
+
+// Dispatch is the part of the task manager the hub needs.
+type Dispatch interface {
+	View() *tasks.View
+	TakeChanged() bool
 }
 
 type alarmsMsg struct {
@@ -61,6 +79,8 @@ type Config struct {
 	SiteID  string
 	Demo    bool     // demo controls (fault injection) enabled
 	Origins []string // browser origins allowed to connect, host[:port] patterns
+	// Dispatch is the task manager; nil (or not started yet) means an empty task view.
+	Dispatch Dispatch
 }
 
 type robotsMsg struct {
@@ -134,7 +154,7 @@ func (h *Hub) register(c *client) {
 	al, inc := h.board.Board()
 	c.send <- h.encode(snapshotMsg{Type: "snapshot", SiteID: h.cfg.SiteID,
 		ServerTime: h.now().UnixMilli(), Robots: h.store.Snapshot(),
-		Demo: h.cfg.Demo, Limits: alarms.Limits, Alarms: al, Incidents: inc})
+		Demo: h.cfg.Demo, Limits: alarms.Limits, Alarms: al, Incidents: inc, Dispatch: h.dispatchView()})
 	h.clients[c] = struct{}{}
 	h.log.Info("console connected", "clients", len(h.clients))
 }
@@ -162,6 +182,21 @@ func (h *Hub) Flush() {
 		al, inc := h.board.Board()
 		h.broadcast(alarmsMsg{Type: "alarms", ServerTime: now, Alarms: al, Incidents: inc})
 	}
+	if h.cfg.Dispatch != nil && h.cfg.Dispatch.TakeChanged() {
+		h.broadcast(dispatchMsg{Type: "dispatch", ServerTime: now, Dispatch: h.dispatchView()})
+	}
+}
+
+var emptyDispatch = &tasks.View{Tasks: []dispatch.Task{}, Commands: []tasks.Command{},
+	Chargers: []tasks.Charger{}, ChargeQueue: []string{}}
+
+func (h *Hub) dispatchView() *tasks.View {
+	if h.cfg.Dispatch != nil {
+		if v := h.cfg.Dispatch.View(); v != nil {
+			return v
+		}
+	}
+	return emptyDispatch
 }
 
 // broadcast queues msg for every client. Caller holds h.mu.

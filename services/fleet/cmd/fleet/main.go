@@ -1,6 +1,6 @@
 // Command fleet is the fleet server: it ingests robot telemetry from MQTT, keeps the live
-// state of the fleet, raises alarms, streams it all to consoles over WebSockets, and stores
-// history in TimescaleDB.
+// state of the fleet, raises alarms, dispatches tasks and operator commands to robots,
+// streams it all to consoles over WebSockets, and stores history and tasks in TimescaleDB.
 package main
 
 import (
@@ -21,11 +21,13 @@ import (
 
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/alarms"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/api"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/dispatch"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/fleet"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/history"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/hub"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/ingest"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/site"
+	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/tasks"
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/telemetry"
 )
 
@@ -45,6 +47,9 @@ func main() {
 	// Demo mode enables fault injection from the console. Off unless asked for.
 	demo := env("FLEET_DEMO", "") == "1"
 	sitePath := env("FLEET_SITE", "../../contracts/site-atx1.json")
+	modelsPath := env("FLEET_ROBOT_MODELS", "../../contracts/robot-models.json")
+	// The background order generator; FLEET_GENERATE=0 leaves the queue to operators.
+	generate := env("FLEET_GENERATE", "1") == "1"
 	// The local default matches deploy/compose.dev.yaml. Production sets FLEET_DATABASE_URL.
 	dbURL := env("FLEET_DATABASE_URL", "postgres://fleet:"+url.QueryEscape(env("POSTGRES_PASSWORD", "fleet-dev"))+
 		"@127.0.0.1:5434/fleet")
@@ -52,6 +57,11 @@ func main() {
 	floor, err := site.Load(sitePath)
 	if err != nil {
 		log.Error("can't start without the site map", "err", err, "path", sitePath)
+		os.Exit(1)
+	}
+	models, err := dispatch.LoadModels(modelsPath)
+	if err != nil {
+		log.Error("can't start without the robot models", "err", err, "path", modelsPath)
 		os.Exit(1)
 	}
 
@@ -74,19 +84,35 @@ func main() {
 	engine := alarms.NewEngine(floor)
 	engine.Observe(func(tr alarms.Transition) { writer.AddEvent(history.FromTransition(tr)) })
 
+	// The task manager needs the database (tasks are stored with a version check), so it
+	// starts once the database is ready; until then task and command requests get 503.
+	var sub *ingest.Subscriber
+	manager := tasks.NewManager(tasks.Config{
+		Planner: dispatch.NewPlanner(floor, models), Repo: tasks.NewPGRepo(pool), Fleet: store,
+		Publish: tasks.PublisherFunc(func(id string, p []byte) error { return sub.PublishCommand(id, p) }),
+		Alarms:  engine, Record: writer.AddEvent, Log: log, Seed: uint64(time.Now().UnixNano()), Generate: generate,
+	})
+
 	var historyReady atomic.Bool
-	prepare := func(ctx context.Context) error {
-		applied, err := history.Migrate(ctx, pool)
+	// prepare's own context only bounds the startup queries; the task manager runs for the
+	// life of the server (ctx).
+	prepare := func(pctx context.Context) error {
+		applied, err := history.Migrate(pctx, pool)
 		if err != nil {
 			return err
 		}
-		a, i, err := queries.NextIDs(ctx)
+		a, i, err := queries.NextIDs(pctx)
 		if err != nil {
 			return err
 		}
 		engine.ResumeIDs(a, i)
 		historyReady.Store(true)
 		log.Info("history database ready", "migrations_applied", applied, "next_alarm", a+1)
+		go func() {
+			if err := manager.Run(ctx); err != nil {
+				log.Error("task manager stopped", "err", err)
+			}
+		}()
 		return nil
 	}
 	// Try for a few seconds before taking traffic, so alarm ids continue from the history.
@@ -127,7 +153,8 @@ func main() {
 	}()
 
 	stats := ingest.NewStats()
-	sub := ingest.Connect(broker, store, engine, stats, writer.Add, log)
+	sub = ingest.Connect(broker, store, engine, stats, ingest.Handlers{
+		Record: writer.Add, OnAck: manager.OnAck, OnTaskEvent: manager.OnTaskEvent}, log)
 	go sub.LogSummaries(ctx, 10*time.Second)
 
 	go func() { // OFFLINE for robots that went silent without a Last Will
@@ -143,13 +170,14 @@ func main() {
 		}
 	}()
 
-	h := hub.New(store, engine, hub.Config{SiteID: telemetry.Site, Demo: demo, Origins: origins}, log)
+	h := hub.New(store, engine, hub.Config{SiteID: telemetry.Site, Demo: demo, Origins: origins,
+		Dispatch: manager}, log)
 	go h.Run(ctx, 100*time.Millisecond)
 
 	mux := http.NewServeMux()
 	mux.Handle("/", api.NewHandler(api.Deps{Stats: stats, BrokerUp: sub.Connected, Alarms: engine,
 		Demo: demo, PublishFault: sub.PublishFault, Log: log,
-		History: queries, HistoryReady: historyReady.Load, RecordEvent: writer.AddEvent}))
+		History: queries, HistoryReady: historyReady.Load, RecordEvent: writer.AddEvent, Tasks: manager}))
 	mux.Handle("GET /ws", h)
 	srv := &http.Server{
 		Addr:              addr,
