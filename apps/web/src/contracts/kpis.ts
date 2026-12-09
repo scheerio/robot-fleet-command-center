@@ -22,4 +22,17 @@ export interface FleetKpis {
    * Distance travelled by the whole fleet
    */
   distance_km: number;
+  /**
+   * PICK and MOVE_TOTE tasks finished in the window
+   */
+  tasks_done: number;
+  tasks_per_hour: number;
+  /**
+   * Mean seconds from created to assigned
+   */
+  time_to_assign_s: number | null;
+  /**
+   * Mean battery % used per finished task
+   */
+  energy_per_task_pct: number | null;
 }

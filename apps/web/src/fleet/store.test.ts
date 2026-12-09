@@ -21,6 +21,14 @@ const snap = (robots: RobotView[]): SnapshotMessage => ({
   limits: [],
   alarms: [],
   incidents: [],
+  dispatch: {
+    auto_dispatch: true,
+    workload: 1,
+    tasks: [],
+    commands: [],
+    chargers: [],
+    charge_queue: [],
+  },
 });
 
 describe('contract validation', () => {
@@ -101,5 +109,19 @@ describe('RollingStats', () => {
     r.add(1000); // pushes 1 out
     expect(r.percentile(100)).toBe(1000);
     expect(new RollingStats().percentile(50)).toBeNaN();
+  });
+});
+
+describe('dispatch state', () => {
+  it('takes the whole dispatch state from snapshots and dispatch messages', () => {
+    const store = new FleetStore();
+    store.apply(snap([]), 0);
+    expect(store.dispatch?.auto_dispatch).toBe(true);
+    const v = store.version;
+    const d = structuredClone(snapshotFixture.dispatch) as unknown as SnapshotMessage['dispatch'];
+    d.auto_dispatch = false;
+    store.apply({ type: 'dispatch', server_time: 1, dispatch: d }, 1);
+    expect(store.dispatch?.auto_dispatch).toBe(false);
+    expect(store.version).toBe(v + 1);
   });
 });

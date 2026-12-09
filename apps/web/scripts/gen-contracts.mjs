@@ -21,6 +21,11 @@ for (const [schemaFile, outFile] of [
   ['ack.schema.json', 'ack.ts'],
   ['history.schema.json', 'history.ts'],
   ['kpis.schema.json', 'kpis.ts'],
+  ['task.schema.json', 'task.ts'],
+  ['command-request.schema.json', 'command-request.ts'],
+  ['task-action.schema.json', 'task-action.ts'],
+  ['dispatch-control.schema.json', 'dispatch-control.ts'],
+  ['audit.schema.json', 'audit.ts'],
 ]) {
   const ts = await compile(load(schemaFile), '', {
     bannerComment: banner,

@@ -6,7 +6,7 @@ interface Props {
   onCancel: () => void;
 }
 
-/** Asked once, the first time the operator acknowledges something. */
+/** Asked once, the first time the operator acknowledges, assigns or commands something. */
 export function OperatorDialog({ open, onSave, onCancel }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState('');
@@ -34,10 +34,10 @@ export function OperatorDialog({ open, onSave, onCancel }: Props) {
         }}
       >
         <h2 id="operator-title" className="mb-1 text-sm font-semibold">
-          Who's acknowledging?
+          Who's at the console?
         </h2>
         <p className="mb-3 text-xs text-muted">
-          Your name goes into the audit trail with every acknowledgement. Asked once.
+          Your name goes into the audit trail with every action you take. Asked once.
         </p>
         <label className="mb-3 block text-xs">
           <span className="mb-1 block text-muted">Operator name</span>
@@ -62,7 +62,7 @@ export function OperatorDialog({ open, onSave, onCancel }: Props) {
             disabled={!name}
             className="cursor-pointer rounded bg-accent px-3 py-1 font-medium text-bg disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Save and acknowledge
+            Save and continue
           </button>
         </div>
       </form>

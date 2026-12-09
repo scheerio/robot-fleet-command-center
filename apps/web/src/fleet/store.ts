@@ -1,4 +1,11 @@
-import type { Alarm, Incident, Limit, RobotView, ServerMessage } from '../contracts/ws';
+import type {
+  Alarm,
+  DispatchState,
+  Incident,
+  Limit,
+  RobotView,
+  ServerMessage,
+} from '../contracts/ws';
 import { robotAlarms, type RobotAlarm } from './alarms';
 import { ClockOffset, INTERP_DELAY_MS, type Sample } from './interp';
 import { RollingStats } from './stats';
@@ -32,6 +39,8 @@ export class FleetStore {
   limits: Limit[] = [];
   alarms: Alarm[] = [];
   incidents: Incident[] = [];
+  /** Tasks, recent commands and chargers; the server always sends the whole thing. */
+  dispatch: DispatchState | null = null;
   /** Worst active alarm per robot, derived from `alarms` (the map reads it every frame). */
   robotAlarms = new Map<string, RobotAlarm>();
   private connectedAt = -Infinity;
@@ -52,7 +61,10 @@ export class FleetStore {
       this.incidents = msg.incidents;
       this.robotAlarms = robotAlarms(msg.alarms);
     }
-    if (msg.type === 'alarms') {
+    if (msg.type === 'snapshot' || msg.type === 'dispatch') {
+      this.dispatch = msg.dispatch;
+    }
+    if (msg.type === 'alarms' || msg.type === 'dispatch') {
       this.version++;
       return;
     }

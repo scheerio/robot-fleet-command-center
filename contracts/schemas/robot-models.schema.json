@@ -5,17 +5,12 @@
   "description": "What each robot model can do and how fast it uses energy (contracts/robot-models.json). The simulator drives its physics from it; the dispatcher uses it to estimate travel time and energy.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "models"
-  ],
+  "required": ["models"],
   "properties": {
     "models": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "AMR",
-        "HUM"
-      ],
+      "required": ["AMR", "HUM"],
       "properties": {
         "AMR": {
           "$ref": "#/$defs/model"
@@ -51,10 +46,7 @@
         "capabilities": {
           "type": "array",
           "items": {
-            "enum": [
-              "PICK",
-              "MOVE_TOTE"
-            ]
+            "enum": ["PICK", "MOVE_TOTE"]
           },
           "uniqueItems": true,
           "description": "Task kinds this model can do (every model can CHARGE)"

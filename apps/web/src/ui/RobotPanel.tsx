@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import type { Alarm, Limit } from '../contracts/ws';
+import type { Alarm, CommandRecord, Limit } from '../contracts/ws';
 import { RULE_LABEL, SEVERITY_STYLE } from '../fleet/alarms';
 import { HistoryCharts } from '../history/HistoryCharts';
+import { RobotCommands } from './RobotCommands';
 import { cx } from './cx';
 import type { Track } from '../fleet/store';
 import { displayState, STATE_STYLE } from '../fleet/states';
@@ -13,6 +14,8 @@ interface Props {
   limits: Limit[];
   /** This robot's alarms on the board. */
   alarms: Alarm[];
+  /** Recent commands to all robots, newest first. */
+  commands: CommandRecord[];
   onClose: () => void;
 }
 
@@ -42,7 +45,7 @@ const MODEL_NAME = { AMR: 'Tote AMR', HUM: 'Humanoid' } as const;
  * Live values for the selected robot, each next to its yellow / red limits. A value with an
  * active alarm takes the alarm's color and glyph. The History tab charts the same channels.
  */
-export function RobotPanel({ track, now, limits, alarms, onClose }: Props) {
+export function RobotPanel({ track, now, limits, alarms, commands, onClose }: Props) {
   const [tab, setTab] = useState<'live' | 'history'>('live');
   const t = track.view.telemetry;
   const state = displayState(track.view);
@@ -128,6 +131,7 @@ export function RobotPanel({ track, now, limits, alarms, onClose }: Props) {
         </div>
       ) : (
         <div role="tabpanel" id="panel-live" aria-labelledby="tab-live">
+          <RobotCommands view={track.view} commands={commands} now={now} />
           {stateAlarms.length > 0 && (
             <ul className="mb-2 space-y-0.5 text-xs">
               {stateAlarms.map((a) => (

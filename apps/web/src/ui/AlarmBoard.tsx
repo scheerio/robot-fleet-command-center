@@ -3,8 +3,7 @@ import type { Alarm, Incident } from '../contracts/ws';
 import { ago, boardEntries, RULE_LABEL, SEVERITY_STYLE, summarize } from '../fleet/alarms';
 import { ackAlarm, ackIncident } from '../fleet/api';
 import { cx } from './cx';
-import { OperatorDialog } from './OperatorDialog';
-import { useOperator } from './useOperator';
+import { useActAs } from './useOperator';
 
 interface Props {
   alarms: Alarm[];
@@ -21,28 +20,21 @@ type Pending = { kind: 'alarm' | 'incident'; id: string };
  * an alarm stays here until it has both cleared and been acknowledged.
  */
 export function AlarmBoard({ alarms, incidents, now, selectedId, onSelect }: Props) {
-  const [operator, setOperator] = useOperator();
-  const [asking, setAsking] = useState<Pending | null>(null);
+  const { operator, act, dialog } = useActAs();
   const [error, setError] = useState<string | null>(null);
   const entries = boardEntries(alarms, incidents);
   const sum = summarize(alarms);
 
-  const ack = async (p: Pending, name = operator) => {
-    if (!name) {
-      setAsking(p);
-      return;
-    }
-    const fn = p.kind === 'alarm' ? ackAlarm : ackIncident;
-    setError(await fn(p.id, { operator: name }));
-  };
+  const ack = (p: Pending) =>
+    act((name) => {
+      const fn = p.kind === 'alarm' ? ackAlarm : ackIncident;
+      void fn(p.id, { operator: name }).then(setError);
+    });
 
   return (
-    <section
-      aria-labelledby="alarms-heading"
-      className="flex min-h-0 flex-col border-t border-border bg-panel"
-    >
+    <section aria-labelledby="alarms-heading" className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-3 border-b border-border px-3 py-1.5 text-xs">
-        <h2 id="alarms-heading" className="text-sm font-semibold">
+        <h2 id="alarms-heading" className="sr-only">
           Alarms
         </h2>
         <span className="text-muted">
@@ -80,7 +72,7 @@ export function AlarmBoard({ alarms, incidents, now, selectedId, onSelect }: Pro
                   <AckButton
                     label={`Acknowledge all ${e.alarms.length}`}
                     done={e.alarms.every((a) => a.acked_at !== null)}
-                    onClick={() => void ack({ kind: 'incident', id: e.incident.id })}
+                    onClick={() => ack({ kind: 'incident', id: e.incident.id })}
                   />
                 </div>
                 <ul className="pb-1 pl-6">
@@ -91,7 +83,7 @@ export function AlarmBoard({ alarms, incidents, now, selectedId, onSelect }: Pro
                       now={now}
                       selected={a.robot_id === selectedId}
                       onSelect={onSelect}
-                      onAck={() => void ack({ kind: 'alarm', id: a.id })}
+                      onAck={() => ack({ kind: 'alarm', id: a.id })}
                     />
                   ))}
                 </ul>
@@ -103,23 +95,14 @@ export function AlarmBoard({ alarms, incidents, now, selectedId, onSelect }: Pro
                 now={now}
                 selected={e.alarm.robot_id === selectedId}
                 onSelect={onSelect}
-                onAck={() => void ack({ kind: 'alarm', id: e.alarm.id })}
+                onAck={() => ack({ kind: 'alarm', id: e.alarm.id })}
               />
             ),
           )}
         </ul>
       )}
 
-      <OperatorDialog
-        open={asking !== null}
-        onCancel={() => setAsking(null)}
-        onSave={(name) => {
-          setOperator(name);
-          const p = asking;
-          setAsking(null);
-          if (p) void ack(p, name);
-        }}
-      />
+      {dialog}
     </section>
   );
 }

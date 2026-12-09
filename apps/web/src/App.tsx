@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { toRow } from './fleet/rows';
 import { useFleet } from './fleet/useFleet';
 import { FloorMap } from './map/FloorMap';
-import { AlarmBoard } from './ui/AlarmBoard';
+import { BottomPanel } from './ui/BottomPanel';
 import { FleetTable } from './ui/FleetTable';
 import { KpiStrip } from './ui/KpiStrip';
 import { RobotPanel } from './ui/RobotPanel';
@@ -42,15 +42,9 @@ export default function App() {
       />
       <KpiStrip />
       <main className="grid min-h-0 flex-1 grid-cols-[1fr_440px]">
-        <div className="grid min-h-0 grid-rows-[1fr_minmax(9rem,30%)]">
+        <div className="grid min-h-0 grid-rows-[1fr_minmax(11rem,34%)]">
           <FloorMap store={store} selectedId={selectedId} onSelect={setSelectedId} />
-          <AlarmBoard
-            alarms={store.alarms}
-            incidents={store.incidents}
-            now={now}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-          />
+          <BottomPanel store={store} now={now} selectedId={selectedId} onSelect={setSelectedId} />
         </div>
         <aside className="flex min-h-0 flex-col border-l border-border bg-panel">
           {selected && (
@@ -59,6 +53,7 @@ export default function App() {
               now={now}
               limits={store.limits}
               alarms={store.alarms.filter((a) => a.robot_id === selectedId)}
+              commands={store.dispatch?.commands ?? []}
               onClose={() => setSelectedId(null)}
             />
           )}

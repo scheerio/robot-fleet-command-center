@@ -10,3 +10,8 @@ apps/web/src/contracts/fault.ts
 apps/web/src/contracts/ack.ts
 apps/web/src/contracts/history.ts
 apps/web/src/contracts/kpis.ts
+apps/web/src/contracts/task.ts
+apps/web/src/contracts/command-request.ts
+apps/web/src/contracts/task-action.ts
+apps/web/src/contracts/dispatch-control.ts
+apps/web/src/contracts/audit.ts

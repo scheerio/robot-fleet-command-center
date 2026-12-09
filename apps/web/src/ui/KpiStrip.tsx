@@ -22,7 +22,23 @@ export function KpiStrip() {
           hint: 'Share of online time spent navigating or working',
         },
         {
-          label: 'Alarms per hour',
+          label: 'Tasks/h',
+          value: data.tasks_per_hour.toFixed(0),
+          hint: `Tasks finished in the last hour (${data.tasks_done} done)`,
+        },
+        {
+          label: 'Time to assign',
+          value: data.time_to_assign_s === null ? '–' : `${data.time_to_assign_s.toFixed(1)} s`,
+          hint: 'Mean time from a task being created to a robot being assigned',
+        },
+        {
+          label: 'Energy/task',
+          value:
+            data.energy_per_task_pct === null ? '–' : `${data.energy_per_task_pct.toFixed(1)} %`,
+          hint: 'Mean battery used per finished task',
+        },
+        {
+          label: 'Alarms/h',
           value: data.alarms_per_hour.toFixed(0),
           hint: 'Alarms raised in the last hour',
         },

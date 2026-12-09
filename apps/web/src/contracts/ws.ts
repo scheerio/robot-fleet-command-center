@@ -1,9 +1,9 @@
 /* Generated from contracts/schemas by apps/web/scripts/gen-contracts.mjs. Do not edit. */
 
 /**
- * Fleet server -> console WebSocket messages. On connect the server sends one snapshot (robots, alarm board, limits), then robots messages about every 100 ms listing only the robots that changed, and an alarms message with the whole board whenever it changes.
+ * Fleet server -> console WebSocket messages. On connect the server sends one snapshot (robots, alarm board, limits), then robots messages about every 100 ms listing only the robots that changed, and an alarms message with the whole board whenever it changes, and a dispatch message (task queue, recent commands, chargers) whenever that changes.
  */
-export type ServerMessage = SnapshotMessage | RobotsMessage | AlarmsMessage;
+export type ServerMessage = SnapshotMessage | RobotsMessage | AlarmsMessage | DispatchMessage;
 export type AlarmRule =
   | 'BATTERY_LOW'
   | 'BATTERY_TEMP'
@@ -13,8 +13,20 @@ export type AlarmRule =
   | 'OFFLINE'
   | 'STUCK'
   | 'ESTOP'
-  | 'FAULT';
+  | 'FAULT'
+  | 'TASK_LATE'
+  | 'NO_CHARGER';
 export type Severity = 'yellow' | 'red';
+/**
+ * PICK: humanoid picks items at a shelf and takes them to a pick station. MOVE_TOTE: AMR takes a tote from a shelf to a pack station. CHARGE: created by the dispatcher.
+ */
+export type TaskKind = 'PICK' | 'MOVE_TOTE' | 'CHARGE';
+export type TaskPriority = 'P1' | 'P2' | 'P3';
+export type TaskStatus = 'queued' | 'assigned' | 'in_progress' | 'done' | 'failed' | 'cancelled';
+/**
+ * issued: sent; delivered: the broker has it; accepted / rejected: the robot answered; timed_out: no answer in 10 s
+ */
+export type CommandStatus = 'issued' | 'delivered' | 'accepted' | 'rejected' | 'timed_out';
 
 export interface SnapshotMessage {
   type: 'snapshot';
@@ -31,6 +43,7 @@ export interface SnapshotMessage {
   limits: Limit[];
   alarms: Alarm[];
   incidents: Incident[];
+  dispatch: DispatchState;
 }
 export interface RobotView {
   telemetry: Telemetry;
@@ -160,6 +173,118 @@ export interface Incident {
   opened_at: number;
   updated_at: number;
 }
+export interface DispatchState {
+  auto_dispatch: boolean;
+  /**
+   * Generated order rate multiplier (1 = normal)
+   */
+  workload: number;
+  /**
+   * Queued and active tasks, plus those finished in the last 10 minutes
+   */
+  tasks: Task[];
+  /**
+   * The most recent commands, newest first
+   */
+  commands: CommandRecord[];
+  chargers: {
+    id: string;
+    robot_id: string | null;
+  }[];
+  /**
+   * Robots waiting for a free charger, lowest battery first
+   */
+  charge_queue: string[];
+}
+/**
+ * A unit of work, as the console sees it (WebSocket dispatch messages and the task API). Lifecycle: queued -> assigned (command sent) -> in_progress (robot accepted) -> done | failed | cancelled. A task whose robot faults, goes offline or rejects it goes back to queued.
+ */
+export interface Task {
+  id: string;
+  kind: TaskKind;
+  priority: TaskPriority;
+  status: TaskStatus;
+  /**
+   * Bumped on every change. Operator actions send the version they saw, so a stale click is refused instead of overwriting someone else's change.
+   */
+  version: number;
+  robot_id: string | null;
+  /**
+   * Where the work happens (null for CHARGE)
+   */
+  pickup: Location | null;
+  dropoff: Location1;
+  /**
+   * Seconds of work at the pickup
+   */
+  work_s: number;
+  /**
+   * Estimated duration from assignment, set when assigned
+   */
+  estimate_s: number | null;
+  created_at: number;
+  assigned_at: number | null;
+  started_at: number | null;
+  finished_at: number | null;
+  /**
+   * generator, dispatcher, or an operator name
+   */
+  created_by: string;
+  /**
+   * Times it went back to the queue
+   */
+  requeues: number;
+  /**
+   * Why it failed, was cancelled or last went back to the queue
+   */
+  reason: string | null;
+}
+export interface Location {
+  /**
+   * Station id or shelf location, e.g. PS-2 or A-R3 @ 14
+   */
+  label: string;
+  /**
+   * m, centre of the cell
+   */
+  x: number;
+  /**
+   * m
+   */
+  y: number;
+}
+/**
+ * Where it ends: a pick or pack station, or a charger
+ */
+export interface Location1 {
+  /**
+   * Station id or shelf location, e.g. PS-2 or A-R3 @ 14
+   */
+  label: string;
+  /**
+   * m, centre of the cell
+   */
+  x: number;
+  /**
+   * m
+   */
+  y: number;
+}
+export interface CommandRecord {
+  id: string;
+  robot_id: string;
+  kind:
+    'ASSIGN_TASK' | 'PAUSE' | 'RESUME' | 'RETURN_TO_DOCK' | 'CANCEL_TASK' | 'ESTOP' | 'CLEAR_ESTOP';
+  status: CommandStatus;
+  reason: string | null;
+  /**
+   * Operator name, or dispatcher
+   */
+  operator: string;
+  task_id: string | null;
+  issued_at: number;
+  updated_at: number;
+}
 export interface RobotsMessage {
   type: 'robots';
   server_time: number;
@@ -173,4 +298,9 @@ export interface AlarmsMessage {
    */
   alarms: Alarm[];
   incidents: Incident[];
+}
+export interface DispatchMessage {
+  type: 'dispatch';
+  server_time: number;
+  dispatch: DispatchState;
 }

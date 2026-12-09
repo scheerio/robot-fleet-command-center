@@ -10,6 +10,8 @@ export const RULE_LABEL: Record<AlarmRule, string> = {
   STUCK: 'Stuck',
   ESTOP: 'E-stop',
   FAULT: 'Fault',
+  TASK_LATE: 'Task late',
+  NO_CHARGER: 'No charger',
 };
 
 /**
