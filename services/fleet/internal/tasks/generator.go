@@ -24,7 +24,9 @@ type Generator struct {
 }
 
 const (
-	steadyLoad = 0.6             // steady orders keep ~60 % of capable robots busy...
+	steadyLoad = 0.5 // steady orders keep ~50 % of capable robots busy...
+	// (With waves the average is ~65-70 %: busy, with room to drain a wave before the next. At
+	// 0.6 it was ~80 %, and with random arrivals the queue never emptied.)
 	waveEvery  = 5 * time.Minute // ...and waves add bursts on top
 	waveShare  = 0.3             // a wave is about 30 % of capable robots' worth of tasks
 	spikeEvery = 4               // every 4th wave is a spike...
@@ -34,8 +36,12 @@ const (
 	maxBacklogPerRobot = 2.0
 )
 
-// typicalS is a task's rough duration, used only to size the order rate.
-var typicalS = map[string]float64{dispatch.KindMoveTote: 75, dispatch.KindPick: 130}
+// typicalS is a robot's whole cycle per task, used only to size the order rate: drive to the
+// pickup, work, drive to the station, hand over, plus waiting behind other robots at busy
+// stations. Measured on the simulated fleet at full load (30 robots, M4): tote tasks took a
+// median 94 s, picks 162 s. The first guess (75 s / 130 s, travel and work only) left out the
+// queuing, so "60 % busy" was really ~100 % and the backlog never drained between waves.
+var typicalS = map[string]float64{dispatch.KindMoveTote: 95, dispatch.KindPick: 165}
 
 func NewGenerator(s *site.Site, seed uint64, now time.Time) *Generator {
 	return &Generator{site: s, shelves: s.ShelfSpots(), rng: rand.New(rand.NewPCG(seed, seed^0x5eed)),

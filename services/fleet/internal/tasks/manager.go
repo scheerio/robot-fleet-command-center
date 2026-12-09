@@ -411,9 +411,17 @@ func (m *Manager) recover(now time.Time, info map[string]*robotNow) {
 			why = t.Robot() + " faulted"
 		case r.State == "ESTOP":
 			why = t.Robot() + " was e-stopped"
-		case t.Status == dispatch.StatusInProgress && r.Reported != t.ID:
-			// Accepted, but the robot's telemetry says it's doing something else (it
-			// restarted, or a message was lost). Allow a moment for telemetry to catch up.
+		case t.Status == dispatch.StatusAssigned && !m.awaitingAnswer(t) && r.Reported == t.ID:
+			// Assigned, no command in flight, and the robot is running it: the server
+			// restarted after the robot accepted, before the ack arrived. It's in progress.
+			delete(m.mismatchSince, t.ID)
+			m.start(now, t)
+		case r.Reported != t.ID && (t.Status == dispatch.StatusInProgress || !m.awaitingAnswer(t)):
+			// The robot's telemetry says it's doing something else: an accepted task it
+			// dropped (it restarted, or a message was lost), or an assigned task whose
+			// command no one is waiting on any more (the server restarted after sending it,
+			// so the command and its 10 s timeout were lost with the old process). Allow a
+			// moment for telemetry to catch up.
 			since, seen := m.mismatchSince[t.ID]
 			if !seen {
 				m.mismatchSince[t.ID] = now
@@ -453,6 +461,18 @@ func (m *Manager) recover(now time.Time, info map[string]*robotNow) {
 			m.issue(now, id, "CANCEL_TASK", "dispatcher", nil, ptr(st.task))
 		}
 	}
+}
+
+// awaitingAnswer reports whether a command that hands t to its robot is still waiting for
+// the robot's ack (and will time out by itself if none comes).
+func (m *Manager) awaitingAnswer(t *dispatch.Task) bool {
+	for _, c := range m.pending {
+		if c.TaskID != nil && *c.TaskID == t.ID && c.RobotID == t.Robot() &&
+			(c.Kind == "ASSIGN_TASK" || c.Kind == "RETURN_TO_DOCK") {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) raiseAlarms(now time.Time, info map[string]*robotNow) {

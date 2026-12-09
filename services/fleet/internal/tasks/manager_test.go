@@ -792,6 +792,48 @@ func TestRestartKeepsTasks(t *testing.T) {
 	}
 }
 
+// A server restart loses the commands in flight (they live in memory). An assigned task whose
+// command was lost must not wait forever: it goes back to the queue if the robot isn't running
+// it, or on to in progress if it is (the ack was what got lost).
+func TestRestartWithAssignmentInFlight(t *testing.T) {
+	cases := []struct {
+		name    string
+		running bool
+		after   time.Duration
+		want    string
+	}{
+		{"robot never got it: back to the queue after the grace period", false, 13 * time.Second, "queued>"},
+		{"still within the grace period", false, 6 * time.Second, "assigned>AMR-01"},
+		{"robot accepted before the restart: in progress", true, 2 * time.Second, "in_progress>AMR-01"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, "AMR-01@12.5,8.5")
+			id := r.queue(dispatch.KindMoveTote, "P1")
+			r.advance(2 * time.Second) // assigned, command sent, no ack yet
+			if c.running {
+				r.running("AMR-01", id)
+			}
+			m2 := NewManager(Config{Planner: r.m.cfg.Planner, Repo: r.repo, Fleet: r.fleet, Publish: r.pub,
+				Log: r.m.cfg.Log, Now: r.clock, Every: time.Hour})
+			go func() { _ = m2.Run(r.ctx) }()
+			for !m2.Ready() {
+				time.Sleep(time.Millisecond)
+			}
+			r.m = m2 // the rig now drives the restarted manager
+			for step := time.Duration(0); step < c.after; step += 2 * time.Second {
+				r.advance(2 * time.Second)
+			}
+			got := r.task(id)
+			// Auto-dispatch would hand a requeued task straight back to AMR-01; that it was
+			// requeued at all shows in the count.
+			if s := status(got); s != c.want && !(c.want == "queued>" && got.Requeues == 1) {
+				t.Errorf("got %s (requeues %d), want %s", s, got.Requeues, c.want)
+			}
+		})
+	}
+}
+
 func TestViewMatchesContract(t *testing.T) {
 	r := newRig(t, "AMR-01@12.5,8.5", "AMR-02@30.5,3.5")
 	r.queue(dispatch.KindMoveTote, "P2")
@@ -843,9 +885,9 @@ func TestGenerator(t *testing.T) {
 			t.Fatalf("wrong station: %+v", s)
 		}
 	}
-	// 24 AMRs at 60 % on 75 s tasks: ~11.5 a minute, plus waves. Loose bounds: it's random.
+	// 24 AMRs at 50 % on 95 s cycles: ~7.6 a minute, plus ~1.9 from waves. Loose bounds.
 	perMin := float64(count[dispatch.KindMoveTote]) / 30
-	if perMin < 10 || perMin > 20 || count[dispatch.KindPick] < 30 || waves == 0 || p1 == 0 {
+	if perMin < 7 || perMin > 13 || count[dispatch.KindPick] < 30 || waves == 0 || p1 == 0 {
 		t.Errorf("tote %.1f/min, picks %d, wave orders %d, P1 %d", perMin, count[dispatch.KindPick], waves, p1)
 	}
 	if more := run(7, 30, demand(2)); len(more) < len(a)*3/2 {
