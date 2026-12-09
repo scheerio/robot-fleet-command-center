@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfcc.local/schemas/replay.schema.json",
+  "title": "Replay",
+  "description": "GET /api/replay?from=&to= (Unix ms, at most 30 minutes). Everything needed to replay the floor: each robot's 1 Hz samples as parallel arrays (x[i], y[i], theta[i] and soc[i] belong to t[i]), its state and task as a list of changes, and event markers for the timeline. A robot with no sample for 5 s was offline, as in the live view.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["from", "to", "robots", "markers"],
+  "properties": {
+    "from": {
+      "type": "integer"
+    },
+    "to": {
+      "type": "integer"
+    },
+    "robots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/track"
+      }
+    },
+    "markers": {
+      "description": "Oldest first",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/marker"
+      }
+    }
+  },
+  "$defs": {
+    "track": {
+      "title": "ReplayTrack",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["robot_id", "model", "t", "x", "y", "theta", "soc", "changes"],
+      "properties": {
+        "robot_id": {
+          "type": "string"
+        },
+        "model": {
+          "enum": ["AMR", "HUM"]
+        },
+        "t": {
+          "description": "Sample times, Unix ms (the robot's own clock), ascending",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "y": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "theta": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "soc": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "changes": {
+          "description": "State and task from each time they changed (the first entry is the first sample)",
+          "type": "array",
+          "items": {
+            "title": "ReplayChange",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["t", "state", "task_id"],
+            "properties": {
+              "t": {
+                "type": "integer"
+              },
+              "state": {
+                "enum": ["IDLE", "NAVIGATING", "WORKING", "CHARGING", "PAUSED", "FAULT", "ESTOP"]
+              },
+              "task_id": {
+                "type": ["string", "null"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "marker": {
+      "title": "ReplayMarker",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["time", "kind", "severity", "rule", "robot_id", "ref", "label"],
+      "properties": {
+        "time": {
+          "type": "integer"
+        },
+        "kind": {
+          "description": "alarm: raised, or escalated to red. fault: injected from the demo controls. operator: something a person did (acknowledge, command, assign, cancel, pause dispatch).",
+          "enum": ["alarm", "fault", "operator"]
+        },
+        "severity": {
+          "description": "For alarms",
+          "enum": ["yellow", "red", null]
+        },
+        "rule": {
+          "description": "For alarms",
+          "type": ["string", "null"]
+        },
+        "robot_id": {
+          "type": ["string", "null"]
+        },
+        "ref": {
+          "description": "Alarm, incident, command or task id",
+          "type": ["string", "null"]
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

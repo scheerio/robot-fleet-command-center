@@ -1,0 +1,48 @@
+{
+  "from": 1800000000000,
+  "to": 1800000005000,
+  "robots": [
+    {
+      "robot_id": "AMR-07",
+      "model": "AMR",
+      "t": [1800000000000, 1800000001000, 1800000002000],
+      "x": [12.5, 13.98, 15.47],
+      "y": [8.5, 8.5, 8.5],
+      "theta": [0, 0, 0],
+      "soc": [64.2, 64.2, 64.1],
+      "changes": [
+        { "t": 1800000000000, "state": "NAVIGATING", "task_id": "T-0042" },
+        { "t": 1800000002000, "state": "FAULT", "task_id": null }
+      ]
+    }
+  ],
+  "markers": [
+    {
+      "time": 1800000001500,
+      "kind": "fault",
+      "severity": null,
+      "rule": null,
+      "robot_id": "AMR-07",
+      "ref": null,
+      "label": "Ben injected MOTOR_OVERHEAT on AMR-07"
+    },
+    {
+      "time": 1800000002000,
+      "kind": "alarm",
+      "severity": "red",
+      "rule": "FAULT",
+      "robot_id": "AMR-07",
+      "ref": "AL-0042",
+      "label": "Fault on AMR-07: E_MOTOR_OVERTEMP"
+    },
+    {
+      "time": 1800000004000,
+      "kind": "operator",
+      "severity": null,
+      "rule": null,
+      "robot_id": "AMR-07",
+      "ref": "AL-0042",
+      "label": "Ben acknowledged AL-0042 on AMR-07"
+    }
+  ]
+}

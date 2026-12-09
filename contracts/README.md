@@ -19,6 +19,8 @@ has a test that loads the fixtures below, so a mismatch fails CI.
   bodies of `POST /api/tasks/{id}/assign|cancel`, `POST /api/robots/{id}/commands` and
   `POST /api/dispatch`. Task actions carry the task version the operator saw.
 - `schemas/audit.schema.json`: the audit trail (`GET /api/audit`).
+- `schemas/replay.schema.json`: a recorded window of the floor for replay (`GET /api/replay`):
+  per-robot sample arrays, state changes and timeline markers.
 - `schemas/robot-models.schema.json` + `robot-models.json`: speed, energy use, payload and
   capabilities of each robot model, used by the simulator's batteries and the dispatcher's
   estimates.

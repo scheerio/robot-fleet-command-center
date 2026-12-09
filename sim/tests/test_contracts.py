@@ -56,6 +56,7 @@ def validator(name: str) -> Draft202012Validator:
         ("dispatch-control.schema.json", "dispatch-control.json"),
         ("audit.schema.json", "audit.json"),
         ("ws.schema.json", "ws.dispatch.json"),
+        ("replay.schema.json", "replay.json"),
     ],
 )
 def test_fixtures_match_schemas(schema: str, fixture: str) -> None:

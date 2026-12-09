@@ -5,7 +5,9 @@ import historySchema from '../../../../contracts/schemas/history.schema.json';
 import kpisSchema from '../../../../contracts/schemas/kpis.schema.json';
 import taskSchema from '../../../../contracts/schemas/task.schema.json';
 import auditSchema from '../../../../contracts/schemas/audit.schema.json';
+import replaySchema from '../../../../contracts/schemas/replay.schema.json';
 import type { AuditLog } from './audit';
+import type { Replay } from './replay';
 import type { RobotHistory } from './history';
 import type { FleetKpis } from './kpis';
 import type { ServerMessage } from './ws';
@@ -32,3 +34,4 @@ export function parseServerMessage(raw: string): ServerMessage | null {
 export const isRobotHistory = ajv.compile<RobotHistory>(historySchema);
 export const isFleetKpis = ajv.compile<FleetKpis>(kpisSchema);
 export const isAuditLog = ajv.compile<AuditLog>(auditSchema);
+export const isReplay = ajv.compile<Replay>(replaySchema);
