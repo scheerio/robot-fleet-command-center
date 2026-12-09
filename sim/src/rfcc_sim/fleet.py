@@ -3,8 +3,9 @@ and simple battery and thermal physics.
 
 Robots don't decide what to do: the fleet server's dispatcher sends them tasks and operator
 commands over MQTT (`Fleet.handle`), and they report back when a task is done or had to be
-dropped (`Fleet.events`). Between tasks a robot waits where it is, except that it never waits
-on a station: it moves to a free spot nearby so the next robot can use the station.
+dropped (`Fleet.events`). Between tasks a robot drives to the nearest free parking spot from
+the site map, so idle robots don't crowd the stations and aisles that working robots need.
+If every spot is taken it at least moves off the station it's on.
 
 Everything advances in `Fleet.step(dt)` and reads randomness only from the fleet's seeded RNG,
 never the wall clock, so the same seed and the same sequence of calls give the same run. That
@@ -52,7 +53,7 @@ from .site import Cell, Site, center
 SPECS: dict[Model, ModelSpec] = load_models()
 
 CHARGED = 90.0  # % : default end of a charge, if the task doesn't say
-LEAVE_STATION_AFTER = 2.0  # s idle on a station before moving off it
+LEAVE_STATION_AFTER = 2.0  # s idle before heading to park (or at least off a station)
 REPLAN_AFTER = 3.0  # s blocked before looking for another way round
 MAX_PATH_POINTS = 64  # telemetry carries at most this many waypoints
 TAU_BATTERY = 400.0  # s, battery temperature time constant
@@ -122,6 +123,7 @@ class Robot:
     crashed: float = 0.0  # seconds until the robot finishes rebooting (no telemetry meanwhile)
     resume: State = "IDLE"  # state to return to after FAULT / ESTOP
     waiting_on_obstacle: bool = False
+    parked_at: Cell | None = None  # the parking spot it has claimed (heading there or on it)
 
     @property
     def spec(self) -> ModelSpec:
@@ -223,7 +225,7 @@ class Fleet:
         elif r.state == "IDLE":
             r.timer -= dt
             if r.timer <= 0 and r.task is None:
-                self._leave_station(r)
+                self._park(r)
         # PAUSED: hold position (and the cells it holds) until RESUME.
 
     # --- tasks and commands ---------------------------------------------------------------
@@ -298,6 +300,7 @@ class Fleet:
 
     def _start(self, r: Robot, t: TaskAssignment) -> None:
         r.task = t
+        r.parked_at = None  # off to work: the spot is free for someone else
         drop = cell_of(t.dropoff)
         if t.kind == "CHARGE" or t.pickup is None:
             r.legs = [Leg("goto", drop)]
@@ -351,6 +354,32 @@ class Fleet:
     def take_events(self) -> list[TaskEvent]:
         out, self.events = self.events, []
         return out
+
+    def _park(self, r: Robot) -> None:
+        """Head for the nearest free parking spot (by path distance, found with a breadth-first
+        search from where the robot is). A spot is free if no other robot has claimed it or is
+        standing on it. Claiming at the start, not on arrival, keeps two idle robots from
+        racing to the same spot."""
+        if r.cell in self.site.parking:
+            r.parked_at = r.cell
+            return
+        taken = {o.parked_at for o in self.robots if o is not r and o.parked_at}
+        seen, frontier = {r.cell}, [r.cell]
+        while frontier:
+            nxt = []
+            for c in frontier:
+                for n in self.site.neighbors(c):
+                    if n in seen or n in self.obstacles:
+                        continue
+                    seen.add(n)
+                    if n in self.site.parking and n not in taken and n not in self.reserved:
+                        r.parked_at = n
+                        r.legs = [Leg("goto", n)]
+                        self._next_leg(r)
+                        return
+                    nxt.append(n)
+            frontier = nxt
+        self._leave_station(r)  # every spot taken: at least keep the station clear
 
     def _leave_station(self, r: Robot) -> None:
         """Never wait on a station: someone else probably needs it. Move to the nearest free

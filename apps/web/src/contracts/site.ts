@@ -34,6 +34,13 @@ export interface Site {
     y: number;
   }[];
   access_points: Point[];
+  /**
+   * Where idle robots wait, out of the way of stations and traffic. Every 1 m cell inside a rect is one parking spot.
+   */
+  parking: {
+    id: string;
+    rect: Rect;
+  }[];
 }
 export interface Point {
   id: string;

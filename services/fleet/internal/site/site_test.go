@@ -63,3 +63,34 @@ func TestGrid(t *testing.T) {
 		t.Error("off the map must be unreachable")
 	}
 }
+
+// Parking must be drivable and must not block a station or its doorstep, or parked robots
+// would cause the very congestion they're parked to avoid.
+func TestParkingSpots(t *testing.T) {
+	s, err := Load(filepath.Join(contracttest.Dir(), "site-atx1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spots := s.ParkingSpots()
+	if len(spots) < 40 {
+		t.Fatalf("%d parking spots; 30 robots need room to spread out", len(spots))
+	}
+	for _, c := range spots {
+		if !s.Passable(c) {
+			t.Errorf("parking spot %v is inside a rack or off the floor", c)
+		}
+		for _, st := range s.Stations {
+			sc := st.Cell()
+			if d := abs(c.X-sc.X) + abs(c.Y-sc.Y); d <= 1 {
+				t.Errorf("parking spot %v is on or beside station %s", c, st.ID)
+			}
+		}
+	}
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

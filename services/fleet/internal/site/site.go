@@ -17,6 +17,12 @@ type Zone struct {
 	Rect [4]float64 `json:"rect"` // x, y, width, height in metres
 }
 
+// Parking is an area where idle robots wait; every cell in it is one spot.
+type Parking struct {
+	ID   string     `json:"id"`
+	Rect [4]float64 `json:"rect"`
+}
+
 type Rack struct {
 	ID   string     `json:"id"`
 	Zone string     `json:"zone"`
@@ -49,6 +55,7 @@ type Site struct {
 	Zones    []Zone    `json:"zones"`
 	Racks    []Rack    `json:"racks"`
 	Stations []Station `json:"stations"`
+	Parking  []Parking `json:"parking"`
 
 	blocked []bool // per cell, row-major: inside a rack
 }
@@ -174,4 +181,18 @@ func (s *Site) ZoneAt(x, y float64) string {
 		}
 	}
 	return ""
+}
+
+// ParkingSpots lists every parking cell, in map order.
+func (s *Site) ParkingSpots() []Cell {
+	var out []Cell
+	for _, p := range s.Parking {
+		x, y, w, h := p.Rect[0], p.Rect[1], p.Rect[2], p.Rect[3]
+		for j := int(math.Floor(y)); j < int(math.Ceil(y+h)); j++ {
+			for i := int(math.Floor(x)); i < int(math.Ceil(x+w)); i++ {
+				out = append(out, Cell{i, j})
+			}
+		}
+	}
+	return out
 }

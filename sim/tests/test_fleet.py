@@ -27,6 +27,28 @@ def test_site_is_coherent() -> None:
         assert astar(a.cell, s.cell, SITE.neighbors) is not None, s.id
 
 
+def test_parking_keeps_clear_of_stations() -> None:
+    """Parked robots must never block a station or its doorstep, or parking would cause the
+    very congestion it exists to avoid."""
+    assert len(SITE.parking) >= 40, "30 robots need room to spread out"
+    for c in SITE.parking:
+        assert SITE.passable(c), c
+        for s in SITE.stations:
+            assert abs(c[0] - s.cell[0]) + abs(c[1] - s.cell[1]) > 1, (c, s.id)
+
+
+def test_idle_robots_park_each_on_their_own_spot() -> None:
+    """With no work, the whole fleet drives to parking: one robot per spot, none left in
+    the shipping lanes or on a station."""
+    fleet = Fleet(SITE, 24, 6, seed=3)
+    run(fleet, 120)
+    spots = [r.cell for r in fleet.robots]
+    elsewhere = [r.id for r in fleet.robots if r.cell not in SITE.parking]
+    assert not elsewhere, elsewhere
+    assert len(set(spots)) == len(spots)
+    assert all(r.state == "IDLE" and r.parked_at == r.cell for r in fleet.robots)
+
+
 def test_same_seed_same_run() -> None:
     def trace(seed: int) -> list[str]:
         f = StandaloneFleet(SITE, 6, 2, seed)

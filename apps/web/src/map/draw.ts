@@ -49,7 +49,7 @@ const C = {
 const ZONE_FONT = '600 12px system-ui, sans-serif';
 const SMALL_FONT = '10px ui-monospace, Menlo, monospace';
 
-/** The floor: zones, racks, stations, chargers and Wi-Fi access points. */
+/** The floor: zones, racks, parking, stations, chargers and Wi-Fi access points. */
 export function drawFloor(ctx: CanvasRenderingContext2D, site: Site, v: View): void {
   const s = v.scale;
   const rect = (r: readonly number[]) => {
@@ -86,6 +86,25 @@ export function drawFloor(ctx: CanvasRenderingContext2D, site: Site, v: View): v
 
   ctx.font = SMALL_FONT;
   ctx.textBaseline = 'middle';
+  // Parking: where idle robots wait. Kept quiet (a faint strip, one tick per spot, a small P)
+  // so it never competes with robots or alarms.
+  for (const p of site.parking) {
+    const [x, y, w, h] = rect(p.rect);
+    ctx.fillStyle = 'rgba(139, 152, 168, 0.07)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(139, 152, 168, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 1; i < p.rect[2]; i++) {
+      ctx.moveTo(Math.round(x + i * s) + 0.5, y + 2);
+      ctx.lineTo(Math.round(x + i * s) + 0.5, y + h - 2);
+    }
+    ctx.stroke();
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    ctx.fillStyle = C.zoneLabel;
+    ctx.fillText('P', x + w + 4, y + h / 2); // a parking sign; the ids don't matter to operators
+  }
+  ctx.textAlign = 'left';
   for (const st of site.stations) {
     const [x, y] = toScreen(v, st.x, st.y);
     const half = 0.45 * s;

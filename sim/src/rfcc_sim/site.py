@@ -55,6 +55,14 @@ class Site:
                 for j in range(math.floor(y), math.ceil(y + h)):
                     blocked.add((i, j))
         self.blocked = frozenset(blocked)
+        spots: set[Cell] = set()
+        for area in data["parking"]:
+            x, y, w, h = area["rect"]
+            for i in range(math.floor(x), math.ceil(x + w)):
+                for j in range(math.floor(y), math.ceil(y + h)):
+                    spots.add((i, j))
+        # Where idle robots wait, out of the way of stations and traffic.
+        self.parking = frozenset(spots)
 
     def passable(self, c: Cell) -> bool:
         return 0 <= c[0] < self.width and 0 <= c[1] < self.height and c not in self.blocked

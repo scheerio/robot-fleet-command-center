@@ -157,8 +157,21 @@ def test_task_runs_to_done_and_reports_it() -> None:
     assert [(e.task_id, e.event) for e in f.take_events()] == [("T-0001", "done")]
     assert r.tasks_done == 1 and r.payload == 0
     assert f.telemetry(r, 0).task_id is None
-    run(f, 10)
+    run(f, 30)
     assert r.cell != cell_of(Location(label="PK-1", x=PK1.x, y=PK1.y)), "it must not wait on PK-1"
+    assert r.cell in SITE.parking and r.parked_at == r.cell, "between tasks it waits in parking"
+
+
+def test_a_parked_robot_releases_its_spot_for_a_task() -> None:
+    f = Fleet(SITE, 1, 0, seed=1)
+    r = f.robots[0]
+    run(f, 60)
+    spot = r.cell
+    assert spot in SITE.parking
+    f.handle(cmd("ASSIGN_TASK", tote()))
+    assert r.parked_at is None, "off to work: the spot is free for others"
+    run(f, 3)
+    assert r.cell != spot
 
 
 def test_estop_gives_the_task_back_and_needs_clearing() -> None:
@@ -181,9 +194,11 @@ def test_cancel_stops_the_robot_without_a_report() -> None:
     r = f.robots[0]
     busy(f, r)
     f.handle(cmd("CANCEL_TASK", task_id="T-0001"))
-    run(f, 3)
+    run(f, 1)
     assert r.task is None and r.state == "IDLE" and r.speed == 0
     assert f.take_events() == []
+    run(f, 60)  # then, with nothing to do, it goes to park
+    assert r.cell in SITE.parking
 
 
 def test_charge_task_ends_at_its_target() -> None:

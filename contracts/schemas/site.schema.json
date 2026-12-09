@@ -14,7 +14,8 @@
     "zones",
     "racks",
     "stations",
-    "access_points"
+    "access_points",
+    "parking"
   ],
   "$defs": {
     "rect": {
@@ -125,6 +126,23 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/point"
+      }
+    },
+    "parking": {
+      "description": "Where idle robots wait, out of the way of stations and traffic. Every 1 m cell inside a rect is one parking spot.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "rect"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rect": {
+            "$ref": "#/$defs/rect"
+          }
+        }
       }
     }
   }
