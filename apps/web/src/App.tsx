@@ -1,16 +1,34 @@
 import { useEffect, useState } from 'react';
 import { toRow } from './fleet/rows';
 import { useFleet } from './fleet/useFleet';
+import { useReplay, type ReplayRequest } from './fleet/useReplay';
 import { FloorMap } from './map/FloorMap';
 import { BottomPanel } from './ui/BottomPanel';
 import { FleetTable } from './ui/FleetTable';
 import { KpiStrip } from './ui/KpiStrip';
+import { ReplayBar, ReplayRobotSummary } from './ui/ReplayBar';
 import { RobotPanel } from './ui/RobotPanel';
 import { TopBar } from './ui/TopBar';
 
 export default function App() {
   const { store, connection, uiVersion, now } = useFleet();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { replay, open: openReplay, close: closeReplay } = useReplay();
+  const player = replay.status === 'ready' ? replay.player : null;
+
+  // Incident review: the 5 minutes either side of the moment (up to now), starting 30 s
+  // before it and playing, with the robots involved highlighted.
+  const replayAround = (at: number, robots: string[]) => {
+    const req: ReplayRequest = {
+      from: at - 5 * 60_000,
+      to: Math.min(at + 5 * 60_000, Date.now()),
+      start: at - 30_000,
+      focus: robots,
+      autoplay: true,
+    };
+    openReplay(req);
+    if (robots.length === 1) setSelectedId(robots[0]!);
+  };
 
   useEffect(() => {
     if (!selectedId) return;
@@ -39,14 +57,34 @@ export default function App() {
         alarms={store.alarms}
         demo={store.demo}
         selectedId={selectedId}
+        onReplay={openReplay}
       />
       <KpiStrip />
       <main className="grid min-h-0 flex-1 grid-cols-[1fr_440px]">
         <div className="grid min-h-0 grid-rows-[1fr_minmax(11rem,34%)]">
-          <FloorMap store={store} selectedId={selectedId} onSelect={setSelectedId} />
-          <BottomPanel store={store} now={now} selectedId={selectedId} onSelect={setSelectedId} />
+          <div className="flex min-h-0 flex-col">
+            <ReplayBar state={replay} now={now} onClose={closeReplay} />
+            <div className="relative min-h-0 flex-1">
+              <FloorMap
+                store={store}
+                replay={player}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+              />
+            </div>
+          </div>
+          <BottomPanel
+            store={store}
+            now={now}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            onReplay={replayAround}
+          />
         </div>
         <aside className="flex min-h-0 flex-col border-l border-border bg-panel">
+          {player && selectedId && (
+            <ReplayRobotSummary player={player} robotId={selectedId} now={now} />
+          )}
           {selected && (
             <RobotPanel
               track={selected}

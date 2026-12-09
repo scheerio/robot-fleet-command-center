@@ -14,11 +14,14 @@ export function BottomPanel({
   now,
   selectedId,
   onSelect,
+  onReplay,
 }: {
   store: FleetStore;
   now: number;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  /** Replay the floor around a moment, highlighting these robots. */
+  onReplay: (at: number, robots: string[]) => void;
 }) {
   const [tab, setTab] = useState<Tab>('alarms');
   const sum = summarize(store.alarms);
@@ -74,6 +77,7 @@ export function BottomPanel({
             now={now}
             selectedId={selectedId}
             onSelect={onSelect}
+            onReplay={onReplay}
           />
         )}
         {tab === 'tasks' && (

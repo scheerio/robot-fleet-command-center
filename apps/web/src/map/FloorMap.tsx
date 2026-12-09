@@ -2,15 +2,21 @@ import { useEffect, useRef } from 'react';
 import { poseAt } from '../fleet/interp';
 import { displayState } from '../fleet/states';
 import type { FleetStore } from '../fleet/store';
+import type { ReplayPlayer } from '../fleet/useReplay';
 import { SITE } from '../site';
 import { SEVERITY_STYLE } from '../fleet/alarms';
 import { drawAlarmRing, drawFloor, drawPath, drawRobot, fitView, toFloor, type View } from './draw';
 
 interface Props {
   store: FleetStore;
+  /** When set, the map shows the replay instead of the live fleet. */
+  replay?: ReplayPlayer | null;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 }
+
+/** Ring color for the robots a replay is about (accent: not an alarm color). */
+const FOCUS_COLOR = '#4fc3f7';
 
 /** Clicks within this distance of a robot select it. */
 const HIT_RADIUS_M = 1.0;
@@ -20,17 +26,21 @@ const HIT_RADIUS_M = 1.0;
  * React re-render per frame). The static floor is drawn once into an offscreen canvas and copied
  * each frame, so a frame only costs the robots.
  */
-export function FloorMap({ store, selectedId, onSelect }: Props) {
+export function FloorMap({ store, replay = null, selectedId, onSelect }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<View | null>(null);
   const selectedRef = useRef(selectedId);
+  const replayRef = useRef(replay);
   // Last drawn positions, for click hit-testing.
   const drawnRef = useRef<Array<{ id: string; x: number; y: number }>>([]);
 
   useEffect(() => {
     selectedRef.current = selectedId;
   }, [selectedId]);
+  useEffect(() => {
+    replayRef.current = replay;
+  }, [replay]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -73,8 +83,36 @@ export function FloorMap({ store, selectedId, onSelect }: Props) {
       ctx.drawImage(floor, 0, 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const t = store.renderTime(Date.now());
       const drawn: Array<{ id: string; x: number; y: number }> = [];
+      const now = Date.now();
+      const player = replayRef.current;
+      if (player) {
+        // Replay: the recorded fleet at the playback time. No alarm rings (the board stays
+        // live); the robots the replay is about get a highlight ring instead.
+        const t = player.clock.time(now);
+        const robots = [];
+        for (const r of player.model.robots) {
+          const pose = player.model.poseAt(r, t);
+          const status = player.model.statusAt(r, t);
+          if (!pose || !status) continue;
+          drawn.push({ id: r.id, x: pose.x, y: pose.y });
+          robots.push({
+            id: r.id,
+            model: r.model,
+            state: status.state,
+            ...pose,
+            selected: r.id === selectedRef.current,
+          });
+        }
+        for (const r of robots) {
+          if (player.focus.has(r.id)) drawAlarmRing(ctx, view, r, FOCUS_COLOR, false, now, true);
+        }
+        for (const r of robots) drawRobot(ctx, view, r);
+        drawnRef.current = drawn;
+        return;
+      }
+
+      const t = store.renderTime(now);
       const robots = [];
       for (const [id, track] of store.tracks) {
         const pose = poseAt(track.samples, t);
@@ -94,7 +132,6 @@ export function FloorMap({ store, selectedId, onSelect }: Props) {
       // Route first, so robots draw on top of it.
       const sel = robots.find((r) => r.selected);
       if (sel) drawPath(ctx, view, sel, sel.path);
-      const now = Date.now();
       for (const r of robots) {
         const alarm = store.robotAlarms.get(r.id);
         if (alarm) {
@@ -132,7 +169,11 @@ export function FloorMap({ store, selectedId, onSelect }: Props) {
       <canvas
         ref={canvasRef}
         role="img"
-        aria-label={`Floor map of ${SITE.name} showing live robot positions; robots with alarms have a red or amber ring. Use the fleet table or alarm board to select a robot with the keyboard.`}
+        aria-label={
+          replay
+            ? `Floor map of ${SITE.name} replaying recorded robot positions. Use the replay bar to play, pause and move through time.`
+            : `Floor map of ${SITE.name} showing live robot positions; robots with alarms have a red or amber ring. Use the fleet table or alarm board to select a robot with the keyboard.`
+        }
         className="absolute inset-0"
         onClick={(e) => onSelect(robotAt(e.clientX, e.clientY))}
         onMouseMove={(e) => {

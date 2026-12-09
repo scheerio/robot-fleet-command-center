@@ -5,7 +5,9 @@ import { STATE_ORDER, STATE_STYLE } from '../fleet/states';
 import type { Connection } from '../fleet/useFleet';
 import { SITE } from '../site';
 import { cx } from './cx';
+import type { ReplayRequest } from '../fleet/useReplay';
 import { DemoControls } from './DemoControls';
+import { ReplayMenu } from './ReplayBar';
 
 interface Props {
   rows: Row[];
@@ -15,6 +17,7 @@ interface Props {
   alarms: Alarm[];
   demo: boolean;
   selectedId: string | null;
+  onReplay: (req: ReplayRequest) => void;
 }
 
 const CONNECTION_TEXT: Record<Connection, string> = {
@@ -24,7 +27,7 @@ const CONNECTION_TEXT: Record<Connection, string> = {
 };
 
 export function TopBar(props: Props) {
-  const { rows, connection, latencyP50, latencyP95, alarms, demo, selectedId } = props;
+  const { rows, connection, latencyP50, latencyP95, alarms, demo, selectedId, onReplay } = props;
   const sum = summarize(alarms);
   const counts = new Map<string, number>();
   for (const r of rows) counts.set(r.state, (counts.get(r.state) ?? 0) + 1);
@@ -66,6 +69,7 @@ export function TopBar(props: Props) {
       </p>
 
       <div className="ml-auto flex items-center gap-4 text-xs">
+        <ReplayMenu onOpen={onReplay} />
         {demo && <DemoControls selectedId={selectedId} />}
         {Number.isFinite(latencyP50) && (
           <span

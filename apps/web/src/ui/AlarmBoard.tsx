@@ -11,6 +11,8 @@ interface Props {
   now: number;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  /** Replay the floor around a moment, highlighting these robots. */
+  onReplay: (at: number, robots: string[]) => void;
 }
 
 type Pending = { kind: 'alarm' | 'incident'; id: string };
@@ -19,7 +21,7 @@ type Pending = { kind: 'alarm' | 'incident'; id: string };
  * The alarm board. Incidents (several robots, one likely cause) come first as one entry each;
  * an alarm stays here until it has both cleared and been acknowledged.
  */
-export function AlarmBoard({ alarms, incidents, now, selectedId, onSelect }: Props) {
+export function AlarmBoard({ alarms, incidents, now, selectedId, onSelect, onReplay }: Props) {
   const { operator, act, dialog } = useActAs();
   const [error, setError] = useState<string | null>(null);
   const entries = boardEntries(alarms, incidents);
@@ -69,6 +71,10 @@ export function AlarmBoard({ alarms, incidents, now, selectedId, onSelect }: Pro
                     {RULE_LABEL[e.incident.rule]} on {e.incident.robot_ids.length} robots ·{' '}
                     {ago(now - e.incident.opened_at)} ago
                   </span>
+                  <ReplayButton
+                    label={`Replay incident ${e.incident.id}`}
+                    onClick={() => onReplay(e.incident.opened_at, e.incident.robot_ids)}
+                  />
                   <AckButton
                     label={`Acknowledge all ${e.alarms.length}`}
                     done={e.alarms.every((a) => a.acked_at !== null)}
@@ -84,6 +90,7 @@ export function AlarmBoard({ alarms, incidents, now, selectedId, onSelect }: Pro
                       selected={a.robot_id === selectedId}
                       onSelect={onSelect}
                       onAck={() => ack({ kind: 'alarm', id: a.id })}
+                      onReplay={() => onReplay(a.raised_at, [a.robot_id])}
                     />
                   ))}
                 </ul>
@@ -96,6 +103,7 @@ export function AlarmBoard({ alarms, incidents, now, selectedId, onSelect }: Pro
                 selected={e.alarm.robot_id === selectedId}
                 onSelect={onSelect}
                 onAck={() => ack({ kind: 'alarm', id: e.alarm.id })}
+                onReplay={() => onReplay(e.alarm.raised_at, [e.alarm.robot_id])}
               />
             ),
           )}
@@ -114,6 +122,21 @@ function SeverityBadge({ severity }: { severity: Alarm['severity'] }) {
       <span aria-hidden>{s.glyph}</span>
       {s.label}
     </span>
+  );
+}
+
+/** Jumps to the moment on the floor map (the 30 s before it, playing). */
+function ReplayButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title="Replay the floor from 30 s before"
+      className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-muted hover:bg-white/10 hover:text-accent"
+    >
+      ⏵ Replay
+    </button>
   );
 }
 
@@ -144,8 +167,9 @@ function AlarmRow(props: {
   selected: boolean;
   onSelect: (id: string) => void;
   onAck: () => void;
+  onReplay: () => void;
 }) {
-  const { alarm: a, now, selected, onSelect, onAck } = props;
+  const { alarm: a, now, selected, onSelect, onAck, onReplay } = props;
   const cleared = a.cleared_at !== null;
   const unacked = a.acked_at === null;
   return (
@@ -180,6 +204,7 @@ function AlarmRow(props: {
         {cleared ? 'Cleared' : 'Active'}
         {unacked ? '' : ` · ack ${a.acked_by ?? ''}`}
       </span>
+      <ReplayButton label={`Replay ${RULE_LABEL[a.rule]} on ${a.robot_id}`} onClick={onReplay} />
       <span className="w-12 shrink-0 text-right">
         {unacked && (
           <button
