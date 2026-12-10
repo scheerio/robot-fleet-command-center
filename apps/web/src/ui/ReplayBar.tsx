@@ -118,7 +118,7 @@ export function ReplayBar({
           type="button"
           onClick={toggle}
           aria-label={c.playing ? 'Pause replay' : 'Play replay'}
-          className="w-16 cursor-pointer rounded border border-border px-2 py-1 hover:border-accent hover:text-accent"
+          className="w-20 cursor-pointer rounded border border-border px-2 py-1 whitespace-nowrap hover:border-accent hover:text-accent"
         >
           {c.playing ? '❚❚ Pause' : '▶ Play'}
         </button>
