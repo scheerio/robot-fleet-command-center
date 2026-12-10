@@ -88,6 +88,13 @@ def main() -> None:
     p.add_argument("--mqtt-port", type=int, default=1883)
     p.add_argument("--robots", type=int, default=30, help="fleet size (1 in 5 is a humanoid)")
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument(
+        "--hz",
+        type=int,
+        default=1,
+        choices=[1, 2, 5, 10],
+        help="telemetry rate per robot (load testing; the server stores ~1 Hz either way)",
+    )
     p.add_argument("--site", default=str(DEFAULT_SITE))
     p.add_argument(
         "--faults-per-hour", type=float, default=0.0, help="random faults (Poisson process)"
@@ -112,9 +119,10 @@ def main() -> None:
     control = control_client(args.mqtt_host, args.mqtt_port, inbox)
     crashed: set[str] = set()
     log.info(
-        "simulating %d robots (%d humanoids) on %s -> %s:%d",
+        "simulating %d robots (%d humanoids) at %d Hz on %s -> %s:%d",
         len(fleet.robots),
         n_hum,
+        args.hz,
         fleet.site.id,
         args.mqtt_host,
         args.mqtt_port,
@@ -125,6 +133,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
 
     dt = 1.0 / PHYSICS_HZ
+    period = PHYSICS_HZ // args.hz  # ticks between one robot's reports
     tick = 0
     next_tick = time.monotonic()
     while not stop.is_set():
@@ -160,10 +169,11 @@ def main() -> None:
                 crashed.discard(r.id)
                 log.info("%s back online", r.id)
         now_ms = fleet.now_ms
-        # Stagger publishing: robot i reports on ticks where tick % 10 == i % 10, so each robot
-        # still sends 1 Hz but the broker sees a steady stream instead of 30 messages at once.
+        # Stagger publishing: at 1 Hz robot i reports on ticks where tick % 10 == i % 10, so the
+        # broker sees a steady stream instead of 30 messages at once. At 2 Hz the period is 5
+        # ticks, and so on.
         for i, r in enumerate(fleet.robots):
-            if tick % PHYSICS_HZ == i % PHYSICS_HZ and r.id not in crashed:
+            if tick % period == i % period and r.id not in crashed:
                 sample = fleet.telemetry(r, now_ms)
                 clients[r.id].publish(topic(r.id, "telemetry"), sample.model_dump_json(), qos=0)
         tick += 1
