@@ -81,6 +81,42 @@ func TestWriterKeepsRowsWhenTheDatabaseIsDown(t *testing.T) {
 	}
 }
 
+func TestWriterKeepsAboutOneSamplePerSecond(t *testing.T) {
+	start := time.UnixMilli(1_800_000_000_000)
+	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+	task := "T-0001"
+	withTask := func(s telemetry.Telemetry) telemetry.Telemetry { s.TaskID = &task; return s }
+	cases := []struct {
+		name    string
+		samples []telemetry.Telemetry
+		kept    int
+	}{
+		{"1 Hz with jitter: all kept", []telemetry.Telemetry{
+			sample("AMR-01", "IDLE", at(0), start), sample("AMR-01", "IDLE", at(950), start),
+			sample("AMR-01", "IDLE", at(1920), start)}, 3},
+		{"2 Hz: every other one", []telemetry.Telemetry{
+			sample("AMR-01", "IDLE", at(0), start), sample("AMR-01", "IDLE", at(500), start),
+			sample("AMR-01", "IDLE", at(1000), start), sample("AMR-01", "IDLE", at(1500), start)}, 2},
+		{"a state change is always kept", []telemetry.Telemetry{
+			sample("AMR-01", "IDLE", at(0), start), sample("AMR-01", "FAULT", at(500), start)}, 2},
+		{"a task change is always kept", []telemetry.Telemetry{
+			sample("AMR-01", "IDLE", at(0), start), withTask(sample("AMR-01", "IDLE", at(500), start))}, 2},
+		{"robots are thinned separately", []telemetry.Telemetry{
+			sample("AMR-01", "IDLE", at(0), start), sample("AMR-02", "IDLE", at(100), start)}, 2},
+		{"an older sample (clock jump) is kept", []telemetry.Telemetry{
+			sample("AMR-01", "IDLE", at(5000), start), sample("AMR-01", "IDLE", at(4800), start)}, 2},
+	}
+	for _, c := range cases {
+		w := NewWriter(nil, quiet)
+		for _, s := range c.samples {
+			w.Add(s)
+		}
+		if s := w.Stats(); s.Buffered != c.kept || s.Thinned != int64(len(c.samples)-c.kept) {
+			t.Errorf("%s: kept %d, thinned %d; want %d kept", c.name, s.Buffered, s.Thinned, c.kept)
+		}
+	}
+}
+
 func TestMigrationsApplyOnceAndSetUpTimescale(t *testing.T) {
 	pool := migrated(t)
 	ctx := context.Background()
@@ -362,6 +398,8 @@ func TestTaskKPIs(t *testing.T) {
 	ins("T-0003", "MOVE_TOTE", "failed", 10*time.Minute, 10*time.Minute-6*time.Second, 9*time.Minute, nil)
 	ins("T-0004", "CHARGE", "done", 10*time.Minute, 10*time.Minute, 5*time.Minute, nil) // not work
 	ins("T-0005", "MOVE_TOTE", "done", 3*time.Hour, 3*time.Hour, 2*time.Hour, 9.0)      // too old
+	// Queued before a server restart, assigned just now: hours of downtime, not waiting.
+	ins("T-0006", "PICK", "failed", 5*time.Hour, 2*time.Second, time.Second, nil)
 	k, err := NewQueries(pool).FleetKPIs(ctx, 30*time.Minute+time.Second, now)
 	if err != nil {
 		t.Fatal(err)

@@ -27,6 +27,7 @@ type Event struct {
 type WriterStats struct {
 	Written      int64         // telemetry rows stored
 	Dropped      int64         // telemetry rows thrown away because the buffer was full
+	Thinned      int64         // samples not stored because history keeps ~1 per second
 	Events       int64         // event rows stored
 	Buffered     int           // telemetry rows waiting right now
 	LastFlush    time.Duration // how long the last COPY took
@@ -55,15 +56,40 @@ type Writer struct {
 	events []Event
 	stats  WriterStats
 	kick   chan struct{}
+	last   map[string]kept // the last sample stored per robot, for thinning
 }
 
+type kept struct {
+	t     int64
+	state string
+	task  string
+}
+
+// HistoryInterval: history keeps about one sample per robot per second, whatever rate the
+// robots report at. The live view gets every sample; storage, the 1 Hz KPIs (distance is a sum
+// of speed samples) and replay stay the same at 2 Hz or 10 Hz. A sample that changes the
+// robot's state or task is always kept, so history never misses when something changed.
+// 900 ms rather than 1000 so 1 Hz telemetry with a little jitter is never thinned.
+const HistoryInterval = 900 * time.Millisecond
+
 func NewWriter(pool *pgxpool.Pool, log *slog.Logger) *Writer {
-	return &Writer{pool: pool, log: log, kick: make(chan struct{}, 1)}
+	return &Writer{pool: pool, log: log, kick: make(chan struct{}, 1), last: map[string]kept{}}
 }
 
 // Add queues one telemetry message.
 func (w *Writer) Add(t telemetry.Telemetry) {
 	w.mu.Lock()
+	k := kept{t: t.T, state: t.State}
+	if t.TaskID != nil {
+		k.task = *t.TaskID
+	}
+	if prev, ok := w.last[t.RobotID]; ok && k.state == prev.state && k.task == prev.task &&
+		k.t >= prev.t && k.t-prev.t < HistoryInterval.Milliseconds() {
+		w.stats.Thinned++
+		w.mu.Unlock()
+		return
+	}
+	w.last[t.RobotID] = k
 	if len(w.rows) >= MaxBuffered {
 		// Drop the oldest: when the database comes back, recent history is worth more.
 		w.rows = w.rows[1:]

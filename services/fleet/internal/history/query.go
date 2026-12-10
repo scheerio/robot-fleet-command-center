@@ -188,11 +188,13 @@ func (q *Queries) FleetKPIs(ctx context.Context, window time.Duration, now time.
 	k.AlarmsPerHour = round(float64(raised) / window.Hours())
 
 	// Time to assign is measured on the latest assignment (a requeued task's clock restarts
-	// at its creation, so requeues show up as slower assignment, which they are).
+	// at its creation, so requeues show up as slower assignment, which they are), for tasks
+	// created inside the window. Otherwise tasks left queued while the server was stopped
+	// count hours of downtime as waiting the moment it starts again.
 	if err := q.pool.QueryRow(ctx, `
 		SELECT (SELECT count(*) FROM tasks WHERE kind <> 'CHARGE' AND status = 'done' AND finished_at >= $1 AND finished_at <= $2),
 		       (SELECT avg(extract(epoch FROM assigned_at - created_at)) FROM tasks
-		         WHERE kind <> 'CHARGE' AND assigned_at >= $1 AND assigned_at <= $2),
+		         WHERE kind <> 'CHARGE' AND created_at >= $1 AND assigned_at <= $2),
 		       (SELECT avg(energy_pct) FROM tasks
 		         WHERE kind <> 'CHARGE' AND status = 'done' AND finished_at >= $1 AND finished_at <= $2)`,
 		from, now).Scan(&k.TasksDone, &k.TimeToAssignS, &k.EnergyPerTaskPct); err != nil {

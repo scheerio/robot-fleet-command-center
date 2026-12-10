@@ -186,3 +186,24 @@ func TestSlowClientIsDroppedNotWaitedFor(t *testing.T) {
 		t.Errorf("clients = %d, want 0", h.Clients())
 	}
 }
+
+func TestStatsCountFanOut(t *testing.T) {
+	store := fleet.NewStore()
+	h := New(store, &fakeBoard{}, cfg(), quietLog())
+	a := &client{send: make(chan []byte, 4)}
+	b := &client{send: make(chan []byte, 4)}
+	slow := &client{send: make(chan []byte), closeSlow: func() {}} // never reads
+	h.clients[a], h.clients[b], h.clients[slow] = struct{}{}, struct{}{}, struct{}{}
+
+	h.Flush() // nothing changed: not counted
+	store.ApplyTelemetry(sample("AMR-01", 1), time.Now())
+	h.Flush()
+	s := h.TakeStats()
+	msg := <-a.send
+	if s.Messages != 2 || s.Bytes != 2*int64(len(msg)) || s.Dropped != 1 || s.Flushes != 1 || s.Clients != 2 {
+		t.Errorf("stats = %+v", s)
+	}
+	if again := h.TakeStats(); again.Messages != 0 || again.Flushes != 0 {
+		t.Errorf("stats not reset: %+v", again)
+	}
+}

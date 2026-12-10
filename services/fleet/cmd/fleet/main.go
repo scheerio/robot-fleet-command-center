@@ -146,7 +146,7 @@ func main() {
 				return
 			case <-tick.C:
 				s := writer.Stats()
-				log.Info("history", "rows_written", s.Written, "rows_dropped", s.Dropped, "buffered", s.Buffered,
+				log.Info("history", "rows_written", s.Written, "rows_thinned", s.Thinned, "rows_dropped", s.Dropped, "buffered", s.Buffered,
 					"events", s.Events, "last_flush_ms", s.LastFlush.Milliseconds(), "failed_flushes", s.FailedFlushs)
 			}
 		}
@@ -173,6 +173,26 @@ func main() {
 	h := hub.New(store, engine, hub.Config{SiteID: telemetry.Site, Demo: demo, Origins: origins,
 		Dispatch: manager}, log)
 	go h.Run(ctx, 100*time.Millisecond)
+	go func() { // fan-out stats for the log (and the load test)
+		const every = 30 * time.Second
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				s := h.TakeStats()
+				var avg time.Duration
+				if s.Flushes > 0 {
+					avg = s.TotalTime / time.Duration(s.Flushes)
+				}
+				log.Info("websocket", "consoles", s.Clients, "msgs_per_s", s.Messages/int64(every.Seconds()),
+					"kb_per_s", s.Bytes/1024/int64(every.Seconds()), "dropped", s.Dropped,
+					"flush_avg_us", avg.Microseconds(), "flush_max_us", s.MaxFlush.Microseconds())
+			}
+		}
+	}()
 
 	mux := http.NewServeMux()
 	mux.Handle("/", api.NewHandler(api.Deps{Stats: stats, BrokerUp: sub.Connected, Alarms: engine,

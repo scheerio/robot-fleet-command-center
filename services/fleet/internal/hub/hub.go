@@ -106,6 +106,28 @@ type Hub struct {
 	// is older than its snapshot. Lock order: hub.mu, then the store's mutex.
 	mu      sync.Mutex
 	clients map[*client]struct{}
+	stats   Stats // since the last TakeStats, guarded by mu
+}
+
+// Stats describe the fan-out since they were last taken (for the server log and load tests).
+type Stats struct {
+	Clients   int
+	Messages  int64         // messages queued, counting each client separately
+	Bytes     int64         // bytes queued, counting each client separately
+	Dropped   int64         // slow consoles disconnected
+	Flushes   int64         // flushes that sent something
+	MaxFlush  time.Duration // longest flush: encode once, queue for every client
+	TotalTime time.Duration // time spent flushing
+}
+
+// TakeStats returns the counters and starts new ones.
+func (h *Hub) TakeStats() Stats {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.stats
+	s.Clients = len(h.clients)
+	h.stats = Stats{}
+	return s
 }
 
 // New creates a hub. Requests without an Origin header (non-browser clients) are allowed.
@@ -174,6 +196,16 @@ func (h *Hub) unregister(c *client) {
 func (h *Hub) Flush() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	began := time.Now()
+	sent := h.stats.Messages
+	defer func() {
+		if h.stats.Messages > sent {
+			d := time.Since(began)
+			h.stats.Flushes++
+			h.stats.TotalTime += d
+			h.stats.MaxFlush = max(h.stats.MaxFlush, d)
+		}
+	}()
 	now := h.now().UnixMilli()
 	if changed := h.store.TakeChanges(); len(changed) > 0 {
 		h.broadcast(robotsMsg{Type: "robots", ServerTime: now, Robots: changed})
@@ -208,7 +240,10 @@ func (h *Hub) broadcast(v any) {
 	for c := range h.clients {
 		select {
 		case c.send <- msg:
+			h.stats.Messages++
+			h.stats.Bytes += int64(len(msg))
 		default:
+			h.stats.Dropped++
 			delete(h.clients, c)
 			go c.closeSlow()
 			h.log.Warn("dropped a slow console", "clients", len(h.clients))
