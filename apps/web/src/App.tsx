@@ -6,6 +6,7 @@ import { FloorMap } from './map/FloorMap';
 import { BottomPanel } from './ui/BottomPanel';
 import { FleetTable } from './ui/FleetTable';
 import { KpiStrip } from './ui/KpiStrip';
+import { PublicBanner } from './ui/PublicBanner';
 import { ReplayBar, ReplayRobotSummary } from './ui/ReplayBar';
 import { RobotPanel } from './ui/RobotPanel';
 import { TopBar } from './ui/TopBar';
@@ -49,6 +50,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col font-sans">
+      {store.publicDemo && <PublicBanner resetEveryS={store.publicDemo.reset_every_s} />}
       <TopBar
         rows={rows}
         connection={connection}

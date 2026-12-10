@@ -16,6 +16,7 @@ const snap = (robots: RobotView[]): SnapshotMessage => ({
   type: 'snapshot',
   site_id: 'atx1',
   server_time: 0,
+  public: null,
   robots,
   demo: false,
   limits: [],
@@ -46,6 +47,14 @@ describe('contract validation', () => {
 });
 
 describe('FleetStore', () => {
+  it('knows when it is on the shared public demo', () => {
+    const store = new FleetStore();
+    store.apply(snapshot, 0);
+    expect(store.publicDemo).toEqual({ reset_every_s: 1800 });
+    store.apply(snap([]), 1);
+    expect(store.publicDemo).toBeNull();
+  });
+
   it('a snapshot replaces everything; deltas merge and append pose samples', () => {
     const store = new FleetStore();
     store.apply(snap([view('A', 1000)]), 0);

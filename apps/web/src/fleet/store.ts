@@ -36,6 +36,8 @@ export class FleetStore {
   siteId: string | null = null;
   /** Demo controls enabled on the server. */
   demo = false;
+  /** Set on the shared public demo (rate limits, periodic reset). */
+  publicDemo: { reset_every_s: number } | null = null;
   limits: Limit[] = [];
   alarms: Alarm[] = [];
   incidents: Incident[] = [];
@@ -52,6 +54,7 @@ export class FleetStore {
       this.tracks.clear(); // a fresh connection: start from the server's truth
       this.siteId = msg.site_id;
       this.demo = msg.demo;
+      this.publicDemo = msg.public;
       this.limits = msg.limits;
       this.connectedAt = receivedAt;
     }
