@@ -1,0 +1,14 @@
+#cloud-config
+# First boot of the RFCC host (Ubuntu 24.04). Docker comes from Ubuntu's own packages.
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - git
+  - unattended-upgrades
+runcmd:
+  # 2 GB of RAM is tight while building images next to a running database: add 2 GB of swap.
+  - fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  - echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  - usermod -aG docker ubuntu
+  - systemctl enable --now docker

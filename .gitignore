@@ -34,3 +34,11 @@ loadtest-results/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Terraform: state can hold sensitive values; providers are downloaded
+deploy/terraform/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+deploy/terraform/.bin/
