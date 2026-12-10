@@ -37,6 +37,7 @@
     }
   ],
   "demo": true,
+  "public": { "reset_every_s": 1800 },
   "limits": [
     {
       "rule": "BATTERY_LOW",

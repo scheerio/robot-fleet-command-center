@@ -34,6 +34,7 @@
         "server_time",
         "robots",
         "demo",
+        "public",
         "limits",
         "alarms",
         "incidents",
@@ -58,6 +59,24 @@
         "demo": {
           "type": "boolean",
           "description": "Demo controls (fault injection) are enabled"
+        },
+        "public": {
+          "description": "Set on the shared public demo: operator actions are rate-limited per visitor and the fleet is reset on a schedule. Null otherwise.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reset_every_s"],
+              "properties": {
+                "reset_every_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "description": "Paused and e-stopped robots and paused dispatch are reset this often"
+                }
+              }
+            }
+          ]
         },
         "limits": {
           "type": "array",

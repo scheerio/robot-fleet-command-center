@@ -38,6 +38,15 @@ export interface SnapshotMessage {
    */
   demo: boolean;
   /**
+   * Set on the shared public demo: operator actions are rate-limited per visitor and the fleet is reset on a schedule. Null otherwise.
+   */
+  public: null | {
+    /**
+     * Paused and e-stopped robots and paused dispatch are reset this often
+     */
+    reset_every_s: number;
+  };
+  /**
    * Alarm limits, so the console can show them next to live values
    */
   limits: Limit[];
