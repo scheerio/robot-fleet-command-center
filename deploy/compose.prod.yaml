@@ -1,0 +1,101 @@
+# Production: the whole system on one small host (see SPEC §11).
+#   deploy/init-secrets.sh                  # once: random secrets into .env.prod (never printed)
+#   docker compose -f deploy/compose.prod.yaml --env-file .env.prod up -d --build
+# Only Caddy publishes ports (80/443). The database, broker, server and simulator talk on the
+# private Compose network, and every service gets a memory limit so one can't starve the rest
+# on a 2 GB machine.
+name: rfcc-prod
+
+x-restart: &restart
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: '3' }
+
+services:
+  web:
+    <<: *restart
+    build: { context: .., dockerfile: apps/web/Dockerfile }
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp' # HTTP/3
+    volumes:
+      - caddy-data:/data # certificates survive restarts (Let's Encrypt rate-limits reissues)
+      - caddy-config:/config
+    depends_on: [fleet]
+    mem_limit: 128m
+
+  fleet:
+    <<: *restart
+    build: { context: .., dockerfile: services/fleet/Dockerfile }
+    environment:
+      FLEET_DATABASE_URL: postgres://fleet:${POSTGRES_PASSWORD:?run deploy/init-secrets.sh}@db:5432/fleet
+      MQTT_URL: tcp://fleet:${MQTT_FLEET_PASSWORD:?run deploy/init-secrets.sh}@mqtt:1883
+      FLEET_ALLOWED_ORIGINS: ${PUBLIC_HOST:-localhost}
+      FLEET_DEMO: '1'
+      FLEET_PUBLIC: '1' # rate limits per visitor, reset every 30 minutes
+      FLEET_TRUST_PROXY: '1' # only Caddy can reach the server, so X-Forwarded-For is Caddy's
+    depends_on:
+      db: { condition: service_healthy }
+      mqtt: { condition: service_healthy }
+    mem_limit: 256m
+
+  sim:
+    <<: *restart
+    build: { context: .., dockerfile: sim/Dockerfile }
+    command: ['--mqtt-host', 'mqtt', '--robots', '30', '--faults-per-hour', '6']
+    environment:
+      MQTT_USERNAME: sim
+      MQTT_PASSWORD: ${MQTT_SIM_PASSWORD:?run deploy/init-secrets.sh}
+    depends_on:
+      mqtt: { condition: service_healthy }
+      fleet: { condition: service_started }
+    mem_limit: 256m
+
+  db:
+    <<: *restart
+    image: timescale/timescaledb:2.32.2-pg17
+    command: ['postgres', '-c', 'shared_buffers=256MB', '-c', 'max_connections=30']
+    environment:
+      POSTGRES_USER: fleet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/init-secrets.sh}
+      POSTGRES_DB: fleet
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U fleet -d fleet']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    shm_size: 256m
+    mem_limit: 768m
+
+  mqtt:
+    <<: *restart
+    image: eclipse-mosquitto:2.0.23
+    entrypoint: ['/start.sh']
+    volumes:
+      - ./mosquitto/mosquitto.prod.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/start.sh:/start.sh:ro
+    healthcheck:
+      # Logs in as the server's user: proves the broker is up and the password file loaded.
+      test:
+        [
+          'CMD-SHELL',
+          'mosquitto_pub -h localhost -u fleet -P "$$MQTT_FLEET_PASSWORD" -t healthcheck -m ok',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    environment:
+      MQTT_FLEET_PASSWORD: ${MQTT_FLEET_PASSWORD}
+      MQTT_SIM_PASSWORD: ${MQTT_SIM_PASSWORD}
+    mem_limit: 64m
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,13 @@
+# Keep the build context small and secret-free: images are built from the repo root.
+.env
+.env.*
+!.env.example
+**/node_modules
+**/.venv
+**/dist
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+.git
+docs

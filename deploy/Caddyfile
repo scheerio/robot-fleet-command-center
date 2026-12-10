@@ -1,0 +1,30 @@
+# SITE_ADDRESS is the public hostname (Caddy then gets a Let's Encrypt certificate on its own),
+# or ":80" to try the production stack locally over plain HTTP.
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# The API and the live WebSocket go to the fleet server.
+	@fleet path /api/* /ws /health
+	handle @fleet {
+		reverse_proxy fleet:8090
+	}
+
+	# Everything else is the single-page app.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+		# Vite fingerprints asset names, so they can be cached for good; index.html must not be.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header / Cache-Control "no-cache"
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		Content-Security-Policy "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+		-Server
+	}
+}

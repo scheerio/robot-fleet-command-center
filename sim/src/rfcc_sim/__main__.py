@@ -7,6 +7,7 @@ subscribes to its own command topic and answers on its own ack and task topics.
 
 import argparse
 import logging
+import os
 import queue
 import signal
 import threading
@@ -33,8 +34,18 @@ KEEPALIVE_SEC = 3
 PHYSICS_HZ = 10  # the fleet steps 10x per second; each robot publishes once per second
 
 
+def authenticate(client: mqtt.Client) -> None:
+    """Broker credentials come from the environment (MQTT_USERNAME, MQTT_PASSWORD), never from
+    flags, which other users on the machine could read in the process list. The local
+    development broker allows anonymous clients, so both are optional."""
+    user = os.environ.get("MQTT_USERNAME")
+    if user:
+        client.username_pw_set(user, os.environ.get("MQTT_PASSWORD"))
+
+
 def connect(robot_id: str, host: str, port: int, inbox: Inbox) -> mqtt.Client:
     client = mqtt.Client(CallbackAPIVersion.VERSION2, client_id=f"robot-{robot_id}")
+    authenticate(client)
     status_topic = topic(robot_id, "status")
     offline = Status(robot_id=robot_id, status="offline").model_dump_json()
     client.will_set(status_topic, offline, qos=1, retain=True)
@@ -65,6 +76,7 @@ def control_client(host: str, port: int, inbox: Inbox) -> mqtt.Client:
     loop applies them between physics steps: the fleet is only ever touched by one thread.
     """
     client = mqtt.Client(CallbackAPIVersion.VERSION2, client_id="sim-control")
+    authenticate(client)
 
     def on_connect(c: mqtt.Client, *_: object) -> None:
         c.subscribe(FAULT_TOPIC, qos=1)
