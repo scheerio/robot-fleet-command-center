@@ -7,7 +7,14 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['**/dist', '**/coverage', '**/node_modules', 'services/**', 'sim/**']),
+  globalIgnores([
+    '**/dist',
+    '**/coverage',
+    '**/node_modules',
+    'services/**',
+    'sim/**',
+    'apps/web/src/contracts/validators.js', // generated
+  ]),
   js.configs.recommended,
   tseslint.configs.recommended,
   {

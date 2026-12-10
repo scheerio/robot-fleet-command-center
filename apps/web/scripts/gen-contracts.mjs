@@ -3,6 +3,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import Ajv2020 from 'ajv/dist/2020.js';
+import standaloneCode from 'ajv/dist/standalone/index.js';
 import { compile } from 'json-schema-to-typescript';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -38,3 +40,34 @@ for (const [schemaFile, outFile] of [
   writeFileSync(join(outDir, outFile), ts);
   console.log(`wrote src/contracts/${outFile}`);
 }
+
+// Validators, compiled ahead of time. Ajv normally turns each schema into JavaScript at runtime
+// with \`new Function\`, which the production Content-Security-Policy rightly forbids (no
+// 'unsafe-eval'). Ajv's standalone mode writes that same code to a module at build time
+// instead, so the browser never evaluates strings.
+const VALIDATORS = {
+  validateServerMessage: 'ws.schema.json',
+  isRobotHistory: 'history.schema.json',
+  isFleetKpis: 'kpis.schema.json',
+  isAuditLog: 'audit.schema.json',
+  isReplay: 'replay.schema.json',
+};
+const ajv = new Ajv2020({ code: { source: true, esm: true } });
+for (const f of ['telemetry.schema.json', 'task.schema.json', ...Object.values(VALIDATORS)]) {
+  ajv.addSchema(load(f));
+}
+const exportsById = Object.fromEntries(
+  Object.entries(VALIDATORS).map(([name, file]) => [name, load(file).$id]),
+);
+writeFileSync(
+  join(outDir, 'validators.js'),
+  `${banner}\n// @ts-nocheck\n/* eslint-disable */\n${standaloneCode(ajv, exportsById)}\n`,
+);
+writeFileSync(
+  join(outDir, 'validators.d.ts'),
+  `${banner}\nimport type { ValidateFunction } from 'ajv';\n` +
+    Object.keys(VALIDATORS)
+      .map((name) => `export declare const ${name}: ValidateFunction;\n`)
+      .join(''),
+);
+console.log('wrote src/contracts/validators.js (precompiled, no eval at runtime)');

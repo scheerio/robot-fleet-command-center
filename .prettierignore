@@ -16,3 +16,5 @@ apps/web/src/contracts/task-action.ts
 apps/web/src/contracts/dispatch-control.ts
 apps/web/src/contracts/audit.ts
 apps/web/src/contracts/replay.ts
+apps/web/src/contracts/validators.js
+apps/web/src/contracts/validators.d.ts
