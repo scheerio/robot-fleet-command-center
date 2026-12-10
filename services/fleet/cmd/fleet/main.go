@@ -31,6 +31,15 @@ import (
 	"github.com/scheerio/robot-fleet-command-center/services/fleet/internal/telemetry"
 )
 
+// redactURL hides any password in a URL before it's logged (MQTT_URL can carry credentials).
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparseable URL)"
+	}
+	return u.Redacted()
+}
+
 func env(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -46,6 +55,10 @@ func main() {
 	origins := strings.Split(env("FLEET_ALLOWED_ORIGINS", "localhost:5273,127.0.0.1:5273"), ",")
 	// Demo mode enables fault injection from the console. Off unless asked for.
 	demo := env("FLEET_DEMO", "") == "1"
+	// The shared public demo: rate limits per visitor and a reset every 30 minutes. Behind
+	// Caddy, FLEET_TRUST_PROXY=1 lets the limiter see each visitor's address.
+	public := env("FLEET_PUBLIC", "") == "1"
+	trustProxy := env("FLEET_TRUST_PROXY", "") == "1"
 	sitePath := env("FLEET_SITE", "../../contracts/site-atx1.json")
 	modelsPath := env("FLEET_ROBOT_MODELS", "../../contracts/robot-models.json")
 	// The background order generator; FLEET_GENERATE=0 leaves the queue to operators.
@@ -170,8 +183,14 @@ func main() {
 		}
 	}()
 
-	h := hub.New(store, engine, hub.Config{SiteID: telemetry.Site, Demo: demo, Origins: origins,
-		Dispatch: manager}, log)
+	var publicCfg *hub.Public
+	if public {
+		const resetEvery = 30 * time.Minute
+		publicCfg = &hub.Public{ResetEveryS: int(resetEvery.Seconds())}
+		go manager.RunDemoResets(ctx, resetEvery, func(err error) { log.Warn("demo reset", "err", err) })
+	}
+	h := hub.New(store, engine, hub.Config{SiteID: telemetry.Site, Demo: demo, Public: publicCfg,
+		Origins: origins, Dispatch: manager}, log)
 	go h.Run(ctx, 100*time.Millisecond)
 	go func() { // fan-out stats for the log (and the load test)
 		const every = 30 * time.Second
@@ -196,7 +215,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/", api.NewHandler(api.Deps{Stats: stats, BrokerUp: sub.Connected, Alarms: engine,
-		Demo: demo, PublishFault: sub.PublishFault, Log: log,
+		Demo: demo, Public: public, TrustProxy: trustProxy, PublishFault: sub.PublishFault, Log: log,
 		History: queries, HistoryReady: historyReady.Load, RecordEvent: writer.AddEvent, Tasks: manager}))
 	mux.Handle("GET /ws", h)
 	srv := &http.Server{
@@ -205,7 +224,8 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {
-		log.Info("fleet server listening", "addr", addr, "broker", broker, "demo", demo)
+		log.Info("fleet server listening", "addr", addr, "broker", redactURL(broker), "demo", demo,
+			"public", public)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("http server failed", "err", err)
 			stop()

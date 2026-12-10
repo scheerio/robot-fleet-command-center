@@ -110,6 +110,11 @@ type Deps struct {
 	RecordEvent func(history.Event)
 	// Tasks runs tasks and commands. Its calls return tasks.ErrNotReady until it has started.
 	Tasks Tasks
+	// Public: a shared public demo. Every POST is rate-limited per visitor (ratelimit.go).
+	Public bool
+	// TrustProxy: requests arrive through our reverse proxy, so X-Forwarded-For names the
+	// visitor. Never set this when the server is reachable directly.
+	TrustProxy bool
 }
 
 type handler struct {
@@ -142,6 +147,9 @@ func NewHandler(d Deps) http.Handler {
 	if d.Demo {
 		// Demo endpoints don't exist at all outside demo mode (SPEC §13).
 		mux.HandleFunc("POST /api/demo/faults", h.fault)
+	}
+	if d.Public {
+		return rateLimited(mux, d.TrustProxy, d.Now)
 	}
 	return mux
 }

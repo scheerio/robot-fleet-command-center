@@ -43,6 +43,7 @@ type snapshotMsg struct {
 	ServerTime int64             `json:"server_time"`
 	Robots     []fleet.Robot     `json:"robots"`
 	Demo       bool              `json:"demo"`
+	Public     *Public           `json:"public"`
 	Limits     []alarms.Limit    `json:"limits"`
 	Alarms     []alarms.Alarm    `json:"alarms"`
 	Incidents  []alarms.Incident `json:"incidents"`
@@ -78,9 +79,15 @@ type Board interface {
 type Config struct {
 	SiteID  string
 	Demo    bool     // demo controls (fault injection) enabled
+	Public  *Public  // set on the shared public demo
 	Origins []string // browser origins allowed to connect, host[:port] patterns
 	// Dispatch is the task manager; nil (or not started yet) means an empty task view.
 	Dispatch Dispatch
+}
+
+// Public describes the shared public demo, for the console's banner.
+type Public struct {
+	ResetEveryS int `json:"reset_every_s"`
 }
 
 type robotsMsg struct {
@@ -176,7 +183,7 @@ func (h *Hub) register(c *client) {
 	al, inc := h.board.Board()
 	c.send <- h.encode(snapshotMsg{Type: "snapshot", SiteID: h.cfg.SiteID,
 		ServerTime: h.now().UnixMilli(), Robots: h.store.Snapshot(),
-		Demo: h.cfg.Demo, Limits: alarms.Limits, Alarms: al, Incidents: inc, Dispatch: h.dispatchView()})
+		Demo: h.cfg.Demo, Public: h.cfg.Public, Limits: alarms.Limits, Alarms: al, Incidents: inc, Dispatch: h.dispatchView()})
 	h.clients[c] = struct{}{}
 	h.log.Info("console connected", "clients", len(h.clients))
 }
