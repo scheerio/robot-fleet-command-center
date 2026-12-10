@@ -43,8 +43,11 @@ export function toRow(track: Track, alarm: Severity | null = null): Row {
   };
 }
 
+/** Robot ids in natural order: AMR-9 before AMR-10 before AMR-100. */
+const byId = new Intl.Collator('en', { numeric: true }).compare;
+
 const compare: Record<SortKey, (a: Row, b: Row) => number> = {
-  id: (a, b) => a.id.localeCompare(b.id),
+  id: (a, b) => byId(a.id, b.id),
   state: (a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state),
   soc: (a, b) => a.soc - b.soc,
   zone: (a, b) => a.zone.localeCompare(b.zone),
@@ -62,5 +65,5 @@ export function visibleRows(rows: Row[], sort: Sort, f: Filters): Row[] {
         (f.model === 'all' || r.model === f.model) &&
         (f.zone === 'all' || r.zone === f.zone),
     )
-    .sort((a, b) => sign * compare[sort.key](a, b) || a.id.localeCompare(b.id));
+    .sort((a, b) => sign * compare[sort.key](a, b) || byId(a.id, b.id));
 }

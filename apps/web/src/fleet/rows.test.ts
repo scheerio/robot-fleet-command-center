@@ -32,6 +32,15 @@ describe('visibleRows', () => {
     expect(desc).toEqual(['AMR-01', 'AMR-02', 'HUM-01']);
   });
 
+  it('sorts robot ids in natural order (AMR-9, AMR-10, AMR-100)', () => {
+    const ids = ['AMR-100', 'AMR-10', 'AMR-9'].map((id) => ({ ...rows[0]!, id }));
+    expect(visibleRows(ids, { key: 'id', dir: 'asc' }, ALL).map((r) => r.id)).toEqual([
+      'AMR-9',
+      'AMR-10',
+      'AMR-100',
+    ]);
+  });
+
   it('sorts states in operational order, not alphabetically', () => {
     const ids = visibleRows(rows, { key: 'state', dir: 'asc' }, ALL).map((r) => r.id);
     expect(ids[0]).toBe('AMR-02'); // NAVIGATING before IDLE

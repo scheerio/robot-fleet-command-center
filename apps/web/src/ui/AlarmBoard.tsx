@@ -192,7 +192,7 @@ function AlarmRow(props: {
       <span className="w-24 shrink-0">{RULE_LABEL[a.rule]}</span>
       <span className="min-w-0 truncate" title={a.message}>
         {a.message}
-        {a.peak !== a.severity && !cleared && (
+        {a.peak !== a.severity && (
           <span className="text-muted"> (peaked {SEVERITY_STYLE[a.peak].label.toLowerCase()})</span>
         )}
       </span>

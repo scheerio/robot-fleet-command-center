@@ -1,11 +1,23 @@
 import { useEffect, useRef } from 'react';
 import { poseAt } from '../fleet/interp';
 import { displayState } from '../fleet/states';
+import type { Telemetry } from '../contracts/ws';
 import type { FleetStore } from '../fleet/store';
 import type { ReplayPlayer } from '../fleet/useReplay';
 import { SITE } from '../site';
 import { SEVERITY_STYLE } from '../fleet/alarms';
-import { drawAlarmRing, drawFloor, drawPath, drawRobot, fitView, toFloor, type View } from './draw';
+import {
+  drawAlarmRing,
+  drawFloor,
+  drawPath,
+  drawRobot,
+  fitView,
+  labelBox,
+  toFloor,
+  type RobotDraw,
+  type View,
+} from './draw';
+import { placeLabels } from './labels';
 
 interface Props {
   store: FleetStore;
@@ -17,6 +29,18 @@ interface Props {
 
 /** Ring color for the robots a replay is about (accent: not an alarm color). */
 const FOCUS_COLOR = '#4fc3f7';
+
+/** Turn off the labels that would overlap; the selected and highlighted robots' labels win. */
+function declutter(view: View, robots: RobotDraw[], important: (id: string) => boolean): void {
+  const shown = placeLabels(
+    robots.map((r) => ({
+      id: r.id,
+      ...labelBox(view, r),
+      priority: r.selected ? 2 : important(r.id) ? 1 : 0,
+    })),
+  );
+  for (const r of robots) r.label = shown.has(r.id);
+}
 
 /** Clicks within this distance of a robot select it. */
 const HIT_RADIUS_M = 1.0;
@@ -90,7 +114,7 @@ export function FloorMap({ store, replay = null, selectedId, onSelect }: Props) 
         // Replay: the recorded fleet at the playback time. No alarm rings (the board stays
         // live); the robots the replay is about get a highlight ring instead.
         const t = player.clock.time(now);
-        const robots = [];
+        const robots: RobotDraw[] = [];
         for (const r of player.model.robots) {
           const pose = player.model.poseAt(r, t);
           const status = player.model.statusAt(r, t);
@@ -107,13 +131,14 @@ export function FloorMap({ store, replay = null, selectedId, onSelect }: Props) 
         for (const r of robots) {
           if (player.focus.has(r.id)) drawAlarmRing(ctx, view, r, FOCUS_COLOR, false, now, true);
         }
+        declutter(view, robots, (id) => player.focus.has(id));
         for (const r of robots) drawRobot(ctx, view, r);
         drawnRef.current = drawn;
         return;
       }
 
       const t = store.renderTime(now);
-      const robots = [];
+      const robots: Array<RobotDraw & { path: Telemetry['path'] }> = [];
       for (const [id, track] of store.tracks) {
         const pose = poseAt(track.samples, t);
         if (!pose) continue;
@@ -139,6 +164,7 @@ export function FloorMap({ store, replay = null, selectedId, onSelect }: Props) 
           drawAlarmRing(ctx, view, r, color, alarm.unacked, now, motion.matches);
         }
       }
+      declutter(view, robots, (id) => store.robotAlarms.has(id));
       for (const r of robots) drawRobot(ctx, view, r);
       drawnRef.current = drawn;
     };

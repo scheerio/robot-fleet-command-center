@@ -152,6 +152,17 @@ export interface RobotDraw {
   y: number;
   theta: number;
   selected: boolean;
+  /** Draw the id label (false when it would collide with another; see labels.ts). */
+  label?: boolean;
+}
+
+/** Screen box of a robot's label, for decluttering (matches where drawRobot puts it). */
+export function labelBox(v: View, r: RobotDraw): { x: number; y: number; w: number; h: number } {
+  const [x, y] = toScreen(v, r.x, r.y);
+  const size = (r.model === 'AMR' ? 0.82 : 0.78) * v.scale;
+  // 10 px monospace is ~6 px per character; pad so neighbouring labels never touch.
+  const w = shortId(r.id).length * 6 + 8;
+  return { x: x - w / 2, y: y - size * 0.6 - 11, w, h: 12 };
 }
 
 /** A robot: square = tote AMR, circle = humanoid; a notch shows heading; fill shows state. */
@@ -195,7 +206,7 @@ export function drawRobot(ctx: CanvasRenderingContext2D, v: View, r: RobotDraw):
   }
   ctx.restore();
 
-  if (s >= 11) {
+  if (s >= 11 && r.label !== false) {
     ctx.font = SMALL_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
