@@ -4,8 +4,11 @@ A real-time operations console for a simulated fleet of warehouse robots: a live
 alerts and incidents, task dispatch with conflict rules, commands with an audit trail, and
 TimescaleDB-backed history and replay.
 
-> 🚧 In development: Milestone 5 of 7 done, M6 (load test, deploy, polish) under way. See
-> [SPEC.md](SPEC.md) for the plan and [docs/JOURNAL.md](docs/JOURNAL.md) for the build log.
+**▶ Live demo: [18.189.62.119.sslip.io](https://18.189.62.119.sslip.io)** (a shared public
+fleet: controls are rate-limited and reset every 30 minutes).
+
+> Milestones 0–6 done; M7 (an ops copilot) is an optional stretch. See [SPEC.md](SPEC.md) for
+> the plan and [docs/JOURNAL.md](docs/JOURNAL.md) for the build log.
 
 ![The console: the live floor map, a robot faulted by an overheating motor with its alarms on the board below, its live telemetry against alarm limits and its operator commands, and the fleet table](docs/images/console-m6.png)
 

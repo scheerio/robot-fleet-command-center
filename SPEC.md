@@ -527,8 +527,8 @@ entry and a commit.
 - **Polish:** README with architecture and GIFs, About dialog, guided tour.
 - **Demo video:** 2 minutes.
 - **Status (2026-12-09):** load test done (README); production stack, Terraform and runbook
-  built and tested locally; About dialog and tour done. Left for Ben: create the AWS
-  resources and deploy (`docs/DEPLOY.md`), record the GIFs and the demo video
+  built and tested locally; About dialog and tour done. Deployed 2026-12-10 to
+  https://18.189.62.119.sslip.io. Left for Ben: record the GIFs and the demo video
   (`docs/DEMO-VIDEO.md`).
 
 ### M7 — Ops copilot (stretch)
