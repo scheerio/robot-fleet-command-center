@@ -3,6 +3,7 @@ import { toRow } from './fleet/rows';
 import { useFleet } from './fleet/useFleet';
 import { useReplay, type ReplayRequest } from './fleet/useReplay';
 import { FloorMap } from './map/FloorMap';
+import { AboutDialog } from './ui/AboutDialog';
 import { BottomPanel } from './ui/BottomPanel';
 import { FleetTable } from './ui/FleetTable';
 import { KpiStrip } from './ui/KpiStrip';
@@ -10,12 +11,25 @@ import { PublicBanner } from './ui/PublicBanner';
 import { ReplayBar, ReplayRobotSummary } from './ui/ReplayBar';
 import { RobotPanel } from './ui/RobotPanel';
 import { TopBar } from './ui/TopBar';
+import { Tour } from './ui/Tour';
+import { TOUR_SEEN_KEY, tourSteps } from './ui/tourSteps';
 
 export default function App() {
   const { store, connection, uiVersion, now } = useFleet();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const { replay, open: openReplay, close: closeReplay } = useReplay();
   const player = replay.status === 'ready' ? replay.player : null;
+  const [aboutOpen, setAboutOpen] = useState(false);
+  // First visit: the tour opens by itself once the server has said what it is (demo mode or
+  // not); after that only from About.
+  const [tour, setTour] = useState<'auto' | 'open' | 'closed'>(() =>
+    localStorage.getItem(TOUR_SEEN_KEY) ? 'closed' : 'auto',
+  );
+  const tourOpen = tour === 'open' || (tour === 'auto' && store.siteId !== null);
+  const closeTour = () => {
+    localStorage.setItem(TOUR_SEEN_KEY, '1');
+    setTour('closed');
+  };
 
   // Incident review: the 5 minutes either side of the moment (up to now), starting 30 s
   // before it and playing, with the robots involved highlighted.
@@ -60,13 +74,14 @@ export default function App() {
         demo={store.demo}
         selectedId={selectedId}
         onReplay={openReplay}
+        onAbout={() => setAboutOpen(true)}
       />
       <KpiStrip />
       <main className="grid min-h-0 flex-1 grid-cols-[1fr_440px]">
         <div className="grid min-h-0 grid-rows-[1fr_minmax(11rem,34%)]">
           <div className="flex min-h-0 flex-col">
             <ReplayBar state={replay} now={now} onClose={closeReplay} />
-            <div className="relative min-h-0 flex-1">
+            <div data-tour="map" className="relative min-h-0 flex-1">
               <FloorMap
                 store={store}
                 replay={player}
@@ -75,13 +90,15 @@ export default function App() {
               />
             </div>
           </div>
-          <BottomPanel
-            store={store}
-            now={now}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            onReplay={replayAround}
-          />
+          <div data-tour="bottom" className="grid min-h-0">
+            <BottomPanel
+              store={store}
+              now={now}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              onReplay={replayAround}
+            />
+          </div>
         </div>
         <aside className="flex min-h-0 flex-col border-l border-border bg-panel">
           {player && selectedId && (
@@ -97,9 +114,20 @@ export default function App() {
               onClose={() => setSelectedId(null)}
             />
           )}
-          <FleetTable rows={rows} selectedId={selectedId} onSelect={setSelectedId} />
+          <div data-tour="fleet" className="grid min-h-0 flex-1">
+            <FleetTable rows={rows} selectedId={selectedId} onSelect={setSelectedId} />
+          </div>
         </aside>
       </main>
+      <AboutDialog
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+        onTour={() => {
+          setAboutOpen(false);
+          setTour('open');
+        }}
+      />
+      {tourOpen && <Tour steps={tourSteps(store.demo)} onClose={closeTour} />}
     </div>
   );
 }

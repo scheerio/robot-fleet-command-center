@@ -18,6 +18,7 @@ interface Props {
   demo: boolean;
   selectedId: string | null;
   onReplay: (req: ReplayRequest) => void;
+  onAbout: () => void;
 }
 
 const CONNECTION_TEXT: Record<Connection, string> = {
@@ -27,7 +28,8 @@ const CONNECTION_TEXT: Record<Connection, string> = {
 };
 
 export function TopBar(props: Props) {
-  const { rows, connection, latencyP50, latencyP95, alarms, demo, selectedId, onReplay } = props;
+  const { rows, connection, latencyP50, latencyP95, alarms, demo, selectedId, onReplay, onAbout } =
+    props;
   const sum = summarize(alarms);
   const counts = new Map<string, number>();
   for (const r of rows) counts.set(r.state, (counts.get(r.state) ?? 0) + 1);
@@ -69,8 +71,14 @@ export function TopBar(props: Props) {
       </p>
 
       <div className="ml-auto flex items-center gap-4 text-xs">
-        <ReplayMenu onOpen={onReplay} />
-        {demo && <DemoControls selectedId={selectedId} />}
+        <div data-tour="replay">
+          <ReplayMenu onOpen={onReplay} />
+        </div>
+        {demo && (
+          <div data-tour="demo">
+            <DemoControls selectedId={selectedId} />
+          </div>
+        )}
         {Number.isFinite(latencyP50) && (
           <span
             className="font-mono text-muted"
@@ -89,6 +97,14 @@ export function TopBar(props: Props) {
           />
           {CONNECTION_TEXT[connection]}
         </span>
+        <button
+          type="button"
+          onClick={onAbout}
+          aria-label="About this console"
+          className="cursor-pointer rounded-full border border-border px-2 py-0.5 text-muted hover:border-accent hover:text-text"
+        >
+          About
+        </button>
       </div>
     </header>
   );
