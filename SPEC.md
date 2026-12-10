@@ -526,6 +526,10 @@ entry and a commit.
 - **Deploy:** **AWS** (see §11).
 - **Polish:** README with architecture and GIFs, About dialog, guided tour.
 - **Demo video:** 2 minutes.
+- **Status (2026-12-09):** load test done (README); production stack, Terraform and runbook
+  built and tested locally; About dialog and tour done. Left for Ben: create the AWS
+  resources and deploy (`docs/DEPLOY.md`), record the GIFs and the demo video
+  (`docs/DEMO-VIDEO.md`).
 
 ### M7 — Ops copilot (stretch)
 
@@ -544,24 +548,28 @@ entry and a commit.
 
 ---
 
-## 11. Deployment (M6) **(confirm)**
+## 11. Deployment (M6)
 
 Netlify can't run this (long-lived Go server, MQTT broker, database), so:
 
-- **Proposed:** one small **AWS Lightsail** instance (2 GB RAM) running the production Docker
-  Compose file:
+- **Chosen:** one small **AWS Lightsail** instance (2 GB RAM, `small_3_0`) running
+  `deploy/compose.prod.yaml`. Runbook: `docs/DEPLOY.md`.
   - **Containers:** Caddy (automatic HTTPS, serves the web build), the Go server,
     Mosquitto (not exposed publicly), TimescaleDB and the simulator.
-  - **Cost:** about $10/month; check current pricing first. Turn it off between interview
-    seasons.
+  - **Cost:** $12/month with IPv4 (Lightsail pricing, December 2026). Lightsail bills
+    stopped instances, so turn it off between interview seasons with `terraform destroy`.
   - **Why Lightsail:** AWS RDS doesn't offer the TimescaleDB extension, so the database runs
     on the instance.
-- **Public demo safety:** visitors share one fleet. Demo controls and commands are allowed,
-  but rate-limited per visitor, and the fleet resets every 30 minutes. A banner explains
-  this. **(confirm)** Alternative: the public site is read-only, with a "request a demo"
-  path.
-- **Optional:** Terraform for the instance and firewall (an AWS infrastructure-as-code
-  signal).
+- **Public demo safety** (`FLEET_PUBLIC=1`): visitors share one fleet. Demo controls and
+  commands are allowed, but every POST is rate-limited per visitor (token buckets: 10 actions
+  at once then 30 a minute; 2 fault injections then 3 a minute). Every 30 minutes, as
+  operator "Demo reset", auto-dispatch resumes, the workload returns to 1× and paused or
+  e-stopped robots are released (injected faults heal on their own). A banner explains this.
+- **Terraform** (`deploy/terraform`): the instance, a static IP and the firewall (SSH only
+  from the admin's address; only 80/443 public), with cloud-init installing Docker.
+- **Secrets:** `deploy/init-secrets.sh` writes random values to `.env.prod` (gitignored, never
+  printed). The broker requires passwords and builds its hashed password file inside its own
+  container at startup.
 
 ---
 
@@ -608,10 +616,10 @@ Netlify can't run this (long-lived Go server, MQTT broker, database), so:
 1. **Name** for the app/site (e.g. "ATX Robot Ops")? Default: Robot Fleet Command Center.
 2. ~~**M0:** MQTT vs. direct WebSockets~~ → MQTT (see decision log).
 3. ~~**M1:** SVG vs. Canvas~~ → Canvas, by measurement (see decision log).
-4. **M3:** `sqlc` (type-safe generated queries) vs. hand-written `pgx` queries? Default:
-   `sqlc`. Also, the migration tool (`goose` vs. `golang-migrate`).
-5. **M6:** Lightsail + Docker Compose vs. ECS/Fargate? Default: Lightsail (cheapest, simplest).
-   Also: a public demo with shared controls vs. read-only.
+4. ~~**M3:** `sqlc` vs. hand-written `pgx` queries; migration tool~~ → hand-written pgx and a
+   small in-house migration runner (see decision log).
+5. ~~**M6:** Lightsail vs. ECS/Fargate; shared controls vs. read-only~~ → Lightsail with
+   Terraform, shared controls with rate limits and a 30-minute reset.
 6. **M7:** Build the copilot at all?
 
 ## 16. Decision log
@@ -661,3 +669,9 @@ Netlify can't run this (long-lived Go server, MQTT broker, database), so:
 | 2026-12-09 | Idle robots drive to marked parking spots in the site map (`parking` rects; the nearest free one, claimed before driving)                                                                                                    | Found in the M4 live run: with real dispatch, idle robots waited where they finished, crowding the pack stations, and arriving robots queued behind them (3 STUCK and ~10 TASK_LATE alarms). Real sites have staging areas; the map draws them.     |
 | 2026-12-09 | Each robot's commands are published in order through its own outbox goroutine                                                                                                                                                | One goroutine per command let two quick commands to one robot (PAUSE, RESUME) arrive swapped. Found as a flaky test; different robots still publish in parallel.                                                                                    |
 | 2026-12-09 | Replay: `GET /api/replay` serves at most 30 minutes, column-oriented with state changes run-length encoded, gzip from the standard library; the console replays only the map, the panels stay live                           | A 30-robot, 10-minute window is a few hundred KB before gzip. Keeping the alarm board live means an operator reviewing an incident never misses a new one. No shareable replay links yet (possible in M6).                                          |
+| 2026-12-09 | History keeps about one sample per robot per second whatever the telemetry rate (state or task changes are always kept); the live view gets every sample                                                                     | Storage, the 1 Hz KPIs (distance is a sum of speed samples) and replay stay correct at 2 Hz or 10 Hz. Load test: 200 robots at 2 Hz, ~200 rows/s stored, 0 dropped.                                                                                 |
+| 2026-12-09 | Public demo: shared controls, per-visitor token-bucket rate limits on every POST, and a 30-minute reset of operator actions; X-Forwarded-For is trusted only behind our own proxy                                            | Visitors can try everything, but nobody can wreck the demo for long. Faults need no reset because they heal on their own. Trusting the header only behind Caddy stops visitors dodging the limit with a forged address.                             |
+| 2026-12-09 | Deploy: Lightsail + Docker Compose behind Caddy, created with Terraform (pinned 1.17.3, AWS provider 6.75.0); the server image is a static binary in scratch (16 MB)                                                         | Cheapest and simplest host that runs TimescaleDB; Caddy does HTTPS with no extra setup; Terraform makes the firewall reviewable and the whole thing disposable between interview seasons.                                                           |
+| 2026-12-09 | Contract validators are compiled at build time (Ajv standalone) instead of in the browser                                                                                                                                    | Ajv compiles with `new Function`, which a strict Content-Security-Policy (no 'unsafe-eval') blocks: the production console loaded blank. Precompiling keeps the strict CSP and drops the compiler from the bundle.                                  |
+| 2026-12-09 | Map labels are decluttered each frame: placed greedily (selected robot, then robots with alarms, then by id) and skipped where they'd overlap                                                                                | At 200 robots every label drawn made an unreadable smear around busy stations. Robots always draw; only colliding text is dropped. Grid-bucketed, so about linear per frame.                                                                        |
+| 2026-12-09 | Time to assign covers tasks created inside the KPI window                                                                                                                                                                    | Tasks left queued across a server restart otherwise counted hours of downtime as waiting (the KPI read 8,588 s after a restart).                                                                                                                    |
