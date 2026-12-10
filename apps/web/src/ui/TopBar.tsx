@@ -100,10 +100,10 @@ export function TopBar(props: Props) {
         <button
           type="button"
           onClick={onAbout}
-          aria-label="About this console"
-          className="cursor-pointer rounded-full border border-border px-2 py-0.5 text-muted hover:border-accent hover:text-text"
+          aria-label="How it works: architecture and tools"
+          className="cursor-pointer rounded-full border border-accent/60 px-2.5 py-0.5 text-text hover:bg-accent/15"
         >
-          About
+          <span aria-hidden>ⓘ </span>How it works
         </button>
       </div>
     </header>

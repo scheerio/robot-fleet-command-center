@@ -40,7 +40,7 @@ Open <http://localhost:5273>. `make test` and `make lint` check all three langua
 - **Fleet size:** `ROBOTS=40 make dev` (default 30), and `HZ=2` for faster telemetry. The
   floor's four pack-out stations saturate at around 45 robots; above that, real congestion
   shows up as STUCK and TASK_LATE alarms.
-- **New here?** The console offers a short guided tour on the first visit; **About** in the top
+- **New here?** The console offers a short guided tour on the first visit; **ⓘ How it works** in the top
   bar explains how it works and reopens the tour.
 
 | Part              | Where            | Language                         |

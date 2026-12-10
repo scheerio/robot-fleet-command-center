@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { PIPELINE, SECTIONS } from './about';
 
 interface Props {
   open: boolean;
@@ -6,7 +7,7 @@ interface Props {
   onTour: () => void;
 }
 
-/** What this is and how it works, in one screen. */
+/** How it works: the data path, then what each part is built with and why. */
 export function AboutDialog({ open, onClose, onTour }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -21,56 +22,78 @@ export function AboutDialog({ open, onClose, onTour }: Props) {
       ref={ref}
       onClose={onClose}
       aria-labelledby="about-title"
-      className="m-auto w-[36rem] max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-panel p-5 text-xs leading-relaxed text-text backdrop:bg-black/60"
+      className="m-auto max-h-[88vh] w-[58rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-panel p-6 text-text backdrop:bg-black/60"
     >
-      <h2 id="about-title" className="mb-1 text-base font-semibold">
-        Robot Fleet Command Center
-      </h2>
-      <p className="mb-3 text-muted">
-        A real-time operations console for a simulated fleet of warehouse robots at a fictional
-        Austin site, ATX-1. A portfolio project: the robots, the site and the incidents are all
-        simulated.
+      <div className="mb-2 flex items-start gap-4">
+        <h2 id="about-title" className="text-xl font-semibold">
+          About Robot Fleet Command Center
+        </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="ml-auto cursor-pointer rounded px-2 text-xl leading-none text-muted hover:bg-white/10 hover:text-text"
+        >
+          ×
+        </button>
+      </div>
+      <p className="mb-5 text-sm leading-relaxed text-muted">
+        A real-time operations console for a simulated fleet of warehouse robots (tote AMRs and
+        humanoids) at a fictional Austin site, ATX-1: a live floor map, alarms and incidents, task
+        dispatch, commands with an audit trail, and replay from history. The robots and their faults
+        are simulated; the software around them is built the way a real fleet system is.
       </p>
 
-      <h3 className="mb-1 font-semibold">How it works</h3>
-      <ul className="mb-3 list-disc space-y-1 pl-5">
-        <li>
-          <b>Simulator</b> (Python): tote AMRs and humanoids drive, work, charge and fail, each
-          reporting telemetry once a second over <b>MQTT</b>.
-        </li>
-        <li>
-          <b>Fleet server</b> (Go): ingests telemetry, runs the alarm rules, dispatches tasks with
-          conflict rules, sends commands with acknowledgements and timeouts, and pushes changes to
-          consoles over a <b>WebSocket</b> every 100 ms.
-        </li>
-        <li>
-          <b>TimescaleDB</b> keeps the history behind the charts, KPIs, audit log and replay.
-        </li>
-        <li>
-          <b>This console</b> (React and canvas) draws the floor at 60 fps. Every message is checked
-          against the same JSON Schema contracts the Go and Python code use.
-        </li>
-      </ul>
+      <ol aria-label="How data flows" className="mb-6 flex items-stretch gap-2">
+        {PIPELINE.map((step, i) => (
+          <li key={step} className="flex flex-1 items-center gap-2">
+            <span className="flex flex-1 items-center justify-center rounded-lg border border-accent/70 bg-bg/60 px-2 py-2.5 text-center text-sm">
+              {step}
+            </span>
+            {i < PIPELINE.length - 1 && (
+              <span aria-hidden className="text-muted">
+                →
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
 
-      <h3 className="mb-1 font-semibold">Keyboard</h3>
-      <ul className="mb-4 list-disc space-y-1 pl-5">
-        <li>Fleet table rows, alarm rows and every control are reachable with Tab.</li>
-        <li>Escape deselects the robot. In a chart, arrow keys move the crosshair.</li>
-        <li>In replay, Space plays or pauses and arrow keys step through time.</li>
-      </ul>
+      <div className="grid gap-x-10 gap-y-6 sm:grid-cols-2">
+        {SECTIONS.map((s) => (
+          <section key={s.title} aria-label={s.title}>
+            <h3 className="mb-2 text-xs font-semibold tracking-widest text-accent uppercase">
+              {s.title}
+              {s.where && <span className="tracking-normal normal-case"> · {s.where}</span>}
+            </h3>
+            <dl className="space-y-2.5">
+              {s.items.map((it) => (
+                <div key={it.name}>
+                  <dt className="text-sm font-semibold">{it.name}</dt>
+                  <dd className="text-sm leading-snug text-muted">{it.why}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
 
-      <div className="flex justify-end gap-2">
+      <p className="mt-6 border-t border-border pt-4 text-xs text-muted">
+        Keyboard: everything is reachable with Tab; Escape deselects a robot; arrow keys move chart
+        crosshairs; in replay, Space plays or pauses.
+      </p>
+      <div className="mt-4 flex justify-end gap-2 text-sm">
         <button
           type="button"
           onClick={onTour}
-          className="cursor-pointer rounded border border-border px-3 py-1 hover:border-accent"
+          className="cursor-pointer rounded border border-border px-3 py-1.5 hover:border-accent"
         >
           Take the tour
         </button>
         <button
           type="button"
           onClick={onClose}
-          className="cursor-pointer rounded bg-accent px-3 py-1 font-semibold text-bg hover:brightness-110"
+          className="cursor-pointer rounded bg-accent px-3 py-1.5 font-semibold text-bg hover:brightness-110"
         >
           Close
         </button>
