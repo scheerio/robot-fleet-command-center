@@ -566,7 +566,7 @@ Netlify can't run this (long-lived Go server, MQTT broker, database), so:
   operator "Demo reset", auto-dispatch resumes, the workload returns to 1× and paused or
   e-stopped robots are released (injected faults heal on their own). A banner explains this.
 - **Terraform** (`deploy/terraform`): the instance, a static IP and the firewall (SSH only
-  from the admin's address; only 80/443 public), with cloud-init installing Docker.
+  from the admin's address; only 80/443 public), with a first-boot script installing Docker.
 - **Secrets:** `deploy/init-secrets.sh` writes random values to `.env.prod` (gitignored, never
   printed). The broker requires passwords and builds its hashed password file inside its own
   container at startup.

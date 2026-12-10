@@ -33,8 +33,12 @@ export AWS_PROFILE=your-profile
 ```
 
 SSH is open only to `admin_cidr`, and the web only on 80 and 443. The database and the MQTT
-broker have no public ports. First boot installs Docker and adds 2 GB of swap: give it about
-two minutes before connecting. If your IP changes, update `admin_cidr` and apply again.
+broker have no public ports. First boot (`first-boot.sh`) installs Docker and adds 2 GB of
+swap: give it about two minutes, then check with `ssh ubuntu@<public_ip> cloud-init status`
+(it should say `done`). If your IP changes, update `admin_cidr` and apply again.
+
+Editing `first-boot.sh` replaces the instance on the next apply, because it only runs on first
+boot; the static IP and firewall follow the new instance automatically.
 
 ## 2. Point a hostname at it
 

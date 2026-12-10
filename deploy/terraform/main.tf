@@ -13,8 +13,9 @@ resource "aws_lightsail_instance" "app" {
   blueprint_id      = "ubuntu_24_04"
   bundle_id         = var.bundle_id
   key_pair_name     = aws_lightsail_key_pair.admin.name
-  # First boot: Docker, a swap file and unattended security updates (cloud-init.yaml).
-  user_data = file("${path.module}/cloud-init.yaml")
+  # First boot: Docker, a swap file and unattended security updates (first-boot.sh). Lightsail
+  # runs launch scripts as shell, so this is a shell script rather than cloud-config YAML.
+  user_data = file("${path.module}/first-boot.sh")
   tags      = { project = "robot-fleet-command-center" }
 }
 
@@ -26,6 +27,12 @@ resource "aws_lightsail_static_ip" "app" {
 resource "aws_lightsail_static_ip_attachment" "app" {
   static_ip_name = aws_lightsail_static_ip.app.name
   instance_name  = aws_lightsail_instance.app.name
+
+  # A replaced instance keeps its name, so without this the new one would be left without
+  # the static IP.
+  lifecycle {
+    replace_triggered_by = [aws_lightsail_instance.app.id]
+  }
 }
 
 # The firewall. This replaces Lightsail's defaults, so anything not listed is closed: the
@@ -56,5 +63,10 @@ resource "aws_lightsail_instance_public_ports" "app" {
     from_port = 443 # HTTP/3
     to_port   = 443
     cidrs     = ["0.0.0.0/0"]
+  }
+
+  # Same for the firewall: a new instance starts with Lightsail's defaults (SSH open to all).
+  lifecycle {
+    replace_triggered_by = [aws_lightsail_instance.app.id]
   }
 }
