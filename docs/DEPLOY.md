@@ -43,7 +43,14 @@ boot; the static IP and firewall follow the new instance automatically.
 ## 2. Point a hostname at it
 
 - **Own domain:** an `A` record for, say, `fleet.example.com` → `public_ip`.
-- **No domain:** use `<public_ip>.sslip.io` (for example `3.14.15.92.sslip.io`).
+- **No domain:** use `<public_ip>.sslip.io` (for example `3.14.15.92.sslip.io`). Fine for testing,
+  but some networks' DNS filters block `sslip.io`, so use a real domain for a link you share.
+- **Cloudflare DNS:** set the record to **DNS only** (grey cloud). Proxied, every visitor would
+  reach the server as a Cloudflare address and share one rate-limit allowance.
+
+To move to a new hostname later, change `SITE_ADDRESS` and `PUBLIC_HOST` in `.env.prod` and run
+the `docker compose … up -d` line again: only the web and fleet containers restart, and Caddy
+gets the new certificate by itself.
 
 Wait until `dig +short <hostname>` returns the IP: Caddy needs it to get a certificate.
 

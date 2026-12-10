@@ -528,7 +528,7 @@ entry and a commit.
 - **Demo video:** 2 minutes.
 - **Status (2026-12-09):** load test done (README); production stack, Terraform and runbook
   built and tested locally; About dialog and tour done. Deployed 2026-12-10 to
-  https://18.189.62.119.sslip.io. Left for Ben: record the GIFs and the demo video
+  https://robofleet.benscheer.dev. Left for Ben: record the GIFs and the demo video
   (`docs/DEMO-VIDEO.md`).
 
 ### M7 — Ops copilot (stretch)
