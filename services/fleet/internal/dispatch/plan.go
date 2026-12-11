@@ -22,13 +22,28 @@ type Match struct {
 // which matters more to operators than a few seconds saved. No preemption: a robot already
 // working keeps its task even if a P1 arrives.
 //
-// queue must be sorted (see Before). needCharge collects robots that failed only the battery
-// reserve rule: they should go and charge rather than wait for a smaller task.
-func (p *Planner) Plan(queue []*Task, robots []Robot) (matches []Match, needCharge map[string]bool) {
+// One robot per pickup cell: a task whose shelf cell another robot is already heading to (an
+// active task, or one matched earlier this round) waits in the queue for a later round. Two
+// robots can't load from the same cell at once anyway, so the second would only queue in the
+// aisle; enough of those turn an aisle into a car park (it happened on the live demo, when
+// leftover tasks from a jam sent 27 robots to about 10 cells).
+//
+// queue must be sorted (see Before). busy holds the pickup cells of active tasks. needCharge
+// collects robots that failed only the battery reserve rule: they should go and charge rather
+// than wait for a smaller task.
+func (p *Planner) Plan(queue []*Task, robots []Robot, busy map[site.Cell]bool) (matches []Match, needCharge map[string]bool) {
 	needCharge = map[string]bool{}
 	taken := map[string]bool{}
+	claimed := map[site.Cell]bool{}
+	for c := range busy {
+		claimed[c] = true
+	}
 	fields := map[string]site.Distances{} // one BFS per candidate robot per round, lazily
 	for _, t := range queue {
+		pickup, hasPickup := PickupCell(t)
+		if hasPickup && claimed[pickup] {
+			continue
+		}
 		best, bestEst := -1, Estimate{}
 		for i, r := range robots {
 			if taken[r.ID] {
@@ -56,6 +71,9 @@ func (p *Planner) Plan(queue []*Task, robots []Robot) (matches []Match, needChar
 			}
 		}
 		if best >= 0 {
+			if hasPickup {
+				claimed[pickup] = true
+			}
 			taken[robots[best].ID] = true
 			delete(needCharge, robots[best].ID)
 			matches = append(matches, Match{Task: t, RobotID: robots[best].ID, Estimate: bestEst})
@@ -139,4 +157,12 @@ func (p *Planner) PlanCharging(robots []Robot, docked []Docked, needCharge map[s
 		}
 	}
 	return plan
+}
+
+// PickupCell is the cell a task loads at, if it has a pickup (charge tasks don't).
+func PickupCell(t *Task) (site.Cell, bool) {
+	if t.Pickup == nil {
+		return site.Cell{}, false
+	}
+	return site.CellAt(t.Pickup.X, t.Pickup.Y), true
 }

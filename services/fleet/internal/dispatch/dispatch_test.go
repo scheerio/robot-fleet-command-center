@@ -39,7 +39,12 @@ func loc(label string, x, y float64) telemetry.Location {
 
 // tote is a MOVE_TOTE from a shelf spot in Zone A to PK-1.
 func tote(p *Planner, id, prio string, created int64) *Task {
-	sp := p.Site.ShelfSpots()[60].Cell
+	return toteAt(p, id, prio, created, 60)
+}
+
+// toteAt is a tote task loading at shelf spot number spot.
+func toteAt(p *Planner, id, prio string, created int64, spot int) *Task {
+	sp := p.Site.ShelfSpots()[spot].Cell
 	x, y := sp.Center()
 	pk := station(p, "PK-1")
 	pickup := loc("shelf", x, y)
@@ -128,38 +133,48 @@ func TestPlan(t *testing.T) {
 		}
 		return out
 	}
+	shelf60, _ := PickupCell(tote(p, "T-X", "P2", 0))
 	cases := []struct {
 		name   string
 		queue  []*Task
 		robots []Robot
+		busy   map[site.Cell]bool
 		want   []string
 		charge []string
 	}{
 		{"the robot that can start soonest wins",
 			[]*Task{tote(p, "T-1", "P2", 0)},
-			[]Robot{amr("AMR-FAR", 55, 3, 90), amr("AMR-NEAR", 12, 8, 50)},
+			[]Robot{amr("AMR-FAR", 55, 3, 90), amr("AMR-NEAR", 12, 8, 50)}, nil,
 			[]string{"T-1>AMR-NEAR"}, nil},
 		{"a tie goes to the robot with more battery",
 			[]*Task{tote(p, "T-1", "P2", 0)},
-			[]Robot{amr("AMR-LOW", 12, 8, 50), amr("AMR-HIGH", 12, 8, 70)},
+			[]Robot{amr("AMR-LOW", 12, 8, 50), amr("AMR-HIGH", 12, 8, 70)}, nil,
 			[]string{"T-1>AMR-HIGH"}, nil},
 		{"P1 is matched first, even if it is newer",
 			[]*Task{tote(p, "T-P1", "P1", 9), tote(p, "T-P3", "P3", 1)},
-			[]Robot{amr("AMR-01", 12, 8, 80)},
+			[]Robot{amr("AMR-01", 12, 8, 80)}, nil,
 			[]string{"T-P1>AMR-01"}, nil},
 		{"one task per robot per round",
-			[]*Task{tote(p, "T-1", "P2", 0), tote(p, "T-2", "P2", 1)},
-			[]Robot{amr("AMR-01", 12, 8, 80), amr("AMR-02", 40, 3, 80)},
+			[]*Task{toteAt(p, "T-1", "P2", 0, 60), toteAt(p, "T-2", "P2", 1, 61)},
+			[]Robot{amr("AMR-01", 12, 8, 80), amr("AMR-02", 40, 3, 80)}, nil,
 			[]string{"T-1>AMR-01", "T-2>AMR-02"}, nil},
+		{"one robot per pickup cell: the second task for a cell waits for a later round",
+			[]*Task{toteAt(p, "T-1", "P2", 0, 60), toteAt(p, "T-2", "P2", 1, 60), toteAt(p, "T-3", "P2", 2, 61)},
+			[]Robot{amr("AMR-01", 12, 8, 80), amr("AMR-02", 40, 3, 80)}, nil,
+			[]string{"T-1>AMR-01", "T-3>AMR-02"}, nil},
+		{"a pickup cell a robot is already heading to is skipped",
+			[]*Task{toteAt(p, "T-1", "P2", 0, 60), toteAt(p, "T-2", "P2", 1, 61)},
+			[]Robot{amr("AMR-01", 12, 8, 80)}, map[site.Cell]bool{shelf60: true},
+			[]string{"T-2>AMR-01"}, nil},
 		{"ineligible robots are skipped (busy, wrong model)",
 			[]*Task{tote(p, "T-1", "P2", 0)},
 			[]Robot{{ID: "HUM-01", Model: "HUM", State: "IDLE", Online: true, SOC: 90, Cell: site.Cell{X: 12, Y: 8}},
-				{ID: "AMR-01", Model: "AMR", State: "WORKING", Online: true, SOC: 90, Cell: site.Cell{X: 12, Y: 8}}},
+				{ID: "AMR-01", Model: "AMR", State: "WORKING", Online: true, SOC: 90, Cell: site.Cell{X: 12, Y: 8}}}, nil,
 			nil, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, charge := p.Plan(c.queue, c.robots)
+			got, charge := p.Plan(c.queue, c.robots, c.busy)
 			if !slices.Equal(ids(got), c.want) {
 				t.Errorf("matches = %v, want %v", ids(got), c.want)
 			}
@@ -182,7 +197,7 @@ func TestReserveFailureSendsRobotToCharge(t *testing.T) {
 	hungry.DrainMove *= 40
 	p.Models = Models{"AMR": hungry, "HUM": p.Models["HUM"]}
 	r := amr("AMR-01", 55, 3, 40)
-	got, charge := p.Plan([]*Task{tote(p, "T-1", "P2", 0)}, []Robot{r})
+	got, charge := p.Plan([]*Task{tote(p, "T-1", "P2", 0)}, []Robot{r}, nil)
 	if len(got) != 0 || !charge["AMR-01"] {
 		t.Fatalf("matches %v, needCharge %v: want no match and a trip to the charger", got, charge)
 	}

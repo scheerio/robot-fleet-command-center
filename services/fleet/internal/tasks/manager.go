@@ -39,6 +39,7 @@ const (
 	MismatchGrace  = 10 * time.Second // a robot may report its new task a little late
 	NoChargerAfter = 5 * time.Minute  // waiting this long for a dock raises NO_CHARGER
 	LateFactor     = 2.0              // TASK_LATE when running > 2x the estimate
+	MaxAttempts    = 3                // a task that fails this often is failed, not requeued
 	outboxSize     = 32               // commands waiting to be published, per robot
 	strayGrace     = 5 * time.Second  // a robot must keep reporting a stray task this long...
 	strayEvery     = 15 * time.Second // ...and the cancel is repeated at most this often
@@ -332,16 +333,20 @@ func (m *Manager) generate(now time.Time, robots []dispatch.Robot) {
 
 func (m *Manager) dispatch(now time.Time, robots []dispatch.Robot, info map[string]*robotNow) {
 	var queue []*dispatch.Task
+	busy := map[site.Cell]bool{} // pickup cells robots are already heading to
 	for _, t := range m.tasks {
 		if t.Status == dispatch.StatusQueued && t.Kind != dispatch.KindCharge {
 			queue = append(queue, t)
+		}
+		if c, ok := dispatch.PickupCell(t); ok && t.Active() {
+			busy[c] = true
 		}
 	}
 	if len(queue) == 0 {
 		return
 	}
 	sort.Slice(queue, func(i, j int) bool { return dispatch.Before(queue[i], queue[j]) })
-	matches, need := m.cfg.Planner.Plan(queue, robots)
+	matches, need := m.cfg.Planner.Plan(queue, robots, busy)
 	m.needCharge = need
 	for _, mt := range matches {
 		if err := m.assign(now, mt.Task, mt.RobotID, mt.Estimate, info[mt.RobotID].SOC, "dispatcher", "ASSIGN_TASK"); err != nil {
@@ -437,7 +442,7 @@ func (m *Manager) recover(now time.Time, info map[string]*robotNow) {
 		}
 		if why != "" {
 			delete(m.mismatchSince, t.ID)
-			_ = m.giveBack(now, t, why, "dispatcher")
+			_ = m.retry(now, t, why, "dispatcher")
 		}
 	}
 	// A robot running a task that isn't its active one (it was cancelled, timed out, or given
@@ -620,6 +625,21 @@ func (m *Manager) start(now time.Time, t *dispatch.Task) {
 	}
 }
 
+// retry handles a task that went wrong on its own (the robot failed or refused it, never
+// answered, or stopped running it): back to the queue, unless this was its MaxAttempts-th try.
+// Then it fails for good, with the last reason, for an operator to look at. Without the limit
+// a task that can't be done (or that keeps sending robots into trouble) circles forever: on the
+// live demo, tasks left over from a traffic jam were requeued six times each and kept the
+// fleet queuing in the same aisle. Operator actions (reassign, dock, e-stop) use giveBack
+// directly: a person chose to move the task, so it isn't the task failing.
+func (m *Manager) retry(now time.Time, t *dispatch.Task, reason, actor string) error {
+	if t.Kind != dispatch.KindCharge && t.Requeues+1 >= MaxAttempts {
+		return m.finish(now, t, dispatch.StatusFailed,
+			fmt.Sprintf("gave up after %d attempts (last: %s)", t.Requeues+1, reason), actor)
+	}
+	return m.giveBack(now, t, reason, actor)
+}
+
 // giveBack returns a task to the queue (at the front of its priority), or fails it if it was
 // a charge (the charge planner makes a fresh one when the robot is able).
 func (m *Manager) giveBack(now time.Time, t *dispatch.Task, reason, actor string) error {
@@ -792,7 +812,7 @@ func (m *Manager) onAck(now time.Time, a telemetry.CommandAck) {
 	if a.Reason != nil {
 		reason = *a.Reason
 	}
-	_ = m.giveBack(now, t, fmt.Sprintf("%s rejected it: %s", a.RobotID, reason), a.RobotID)
+	_ = m.retry(now, t, fmt.Sprintf("%s rejected it: %s", a.RobotID, reason), a.RobotID)
 }
 
 func (m *Manager) expireCommands(now time.Time) {
@@ -811,7 +831,7 @@ func (m *Manager) expireCommands(now time.Time) {
 			fmt.Sprintf("%s to %s timed out (%s)", c.ID, c.RobotID, commandWords[c.Kind]), map[string]any{"command": c.Kind})
 		if c.TaskID != nil && (c.Kind == "ASSIGN_TASK" || c.Kind == "RETURN_TO_DOCK") {
 			if t := m.tasks[*c.TaskID]; t != nil && t.Status == dispatch.StatusAssigned && t.Robot() == c.RobotID {
-				_ = m.giveBack(now, t, "no answer from "+c.RobotID, "dispatcher")
+				_ = m.retry(now, t, "no answer from "+c.RobotID, "dispatcher")
 			}
 		}
 	}
@@ -835,7 +855,7 @@ func (m *Manager) onTaskEvent(now time.Time, e telemetry.TaskEvent) {
 	if e.Reason != nil {
 		reason = *e.Reason
 	}
-	_ = m.giveBack(now, t, e.RobotID+": "+reason, e.RobotID)
+	_ = m.retry(now, t, e.RobotID+": "+reason, e.RobotID)
 }
 
 // ---- operator actions (called from the HTTP API) ---------------------------------------

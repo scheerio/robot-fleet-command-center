@@ -682,6 +682,34 @@ func TestRejectedOrUnansweredAssignmentGoesBack(t *testing.T) {
 	}
 }
 
+// A task that keeps failing on its own is failed after MaxAttempts, not requeued forever.
+func TestTaskFailsAfterMaxAttempts(t *testing.T) {
+	r := newRig(t, "AMR-01@12.5,8.5")
+	id := r.queue(dispatch.KindMoveTote, "P2")
+	want := []struct {
+		status, reason string
+		requeues       int
+	}{
+		{dispatch.StatusQueued, "AMR-01: blocked by traffic", 1},
+		{dispatch.StatusQueued, "AMR-01: blocked by traffic", 2},
+		{dispatch.StatusFailed, "gave up after 3 attempts (last: AMR-01: blocked by traffic)", 2},
+	}
+	for attempt, w := range want {
+		r.advance(2 * time.Second) // dispatch
+		r.ack("AMR-01", "accepted", "")
+		r.running("AMR-01", id)
+		r.do(func() { r.m.auto = false }) // look at the task before the next round re-dispatches it
+		r.report("AMR-01", id, "failed", "blocked by traffic")
+		r.fleet.set("AMR-01", func(t *telemetry.Telemetry, _ *fleet.Robot) { t.State, t.TaskID = "IDLE", nil })
+		got := r.task(id)
+		if got.Status != w.status || deref(got.Reason) != w.reason || got.Requeues != w.requeues {
+			t.Fatalf("attempt %d: %s %q requeues %d, want %s %q requeues %d", attempt+1,
+				got.Status, deref(got.Reason), got.Requeues, w.status, w.reason, w.requeues)
+		}
+		r.do(func() { r.m.auto = true })
+	}
+}
+
 func TestStrayTaskIsCancelled(t *testing.T) {
 	r := newRig(t, "AMR-01@12.5,8.5")
 	r.running("AMR-01", "T-0999") // e.g. a late accept after the server gave the task away
