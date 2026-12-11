@@ -304,6 +304,10 @@ Among eligible robots, the dispatcher picks the **shortest estimated time to sta
 greedily in order: `P1` first, tasks that were sent back first within a priority, then
 oldest. There's no preemption in the MVP.
 
+**One robot per pickup cell:** a task whose shelf cell another robot is already heading to (an
+active task, or one matched earlier in the same round) stays queued until that cell is free.
+Two robots can't load from one cell at once, so the second would only wait in the aisle.
+
 **No double assignment, ever:** this holds even with two operators clicking at once.
 
 - **Database:** a conditional update (`WHERE status = 'queued' AND version = $v`) plus a
@@ -323,7 +327,10 @@ to `queued` (at the front of its priority) and an event is logged. The same happ
 assignment is rejected or times out, or when the robot's telemetry shows it isn't running
 its task for more than 10 s (it restarted, a message was lost, or the server restarted with
 an assignment in flight). A robot that keeps reporting a task it shouldn't have is sent
-`CANCEL_TASK`.
+`CANCEL_TASK`. **Retry limit:** a task that goes wrong this way on its 3rd attempt is `failed`
+("gave up after 3 attempts", with the last reason) rather than requeued, so an operator can
+look at it. Operator actions that move a task (reassign, send to dock, e-stop) don't count as
+failures of the task.
 
 **Background workload:** steady Poisson orders sized to keep about 50 % of capable robots
 busy (about 65–70 % with waves), a wave every 5 minutes (30 % of capable robots' worth of tasks), and every 4th wave a
@@ -676,3 +683,4 @@ Netlify can't run this (long-lived Go server, MQTT broker, database), so:
 | 2026-12-09 | Map labels are decluttered each frame: placed greedily (selected robot, then robots with alarms, then by id) and skipped where they'd overlap                                                                                                                                                                          | At 200 robots every label drawn made an unreadable smear around busy stations. Robots always draw; only colliding text is dropped. Grid-bucketed, so about linear per frame.                                                                                                  |
 | 2026-12-09 | Time to assign covers tasks created inside the KPI window                                                                                                                                                                                                                                                              | Tasks left queued across a server restart otherwise counted hours of downtime as waiting (the KPI read 8,588 s after a restart).                                                                                                                                              |
 | 2026-12-11 | Simulator deadlock handling: a robot that can't get round follows the wait-for chain; if it loops back, the lowest-id robot able to make way detours or steps aside (and pauses) while the rest wait; a robot waiting 2 minutes on traffic gives its task back. Stations serve waiting robots first come, first served | The live demo froze overnight: two robots each headed for the cell the other stood on, waited forever, and requeued tasks sent the whole fleet into the same aisle. Cell reservations prevent collisions but not deadlocks. Soak test: 8 seeds × 12 simulated hours, no jams. |
+| 2026-12-11 | Dispatch: one robot per pickup cell; a task fails after 3 attempts that went wrong on their own (robot failed, refused or never answered it)                                                                                                                                                                           | After the overnight jam, 25 leftover tasks (several for the same shelf cell, requeued up to 6 times) were handed out first and sent 27 robots to about 10 cells in one aisle. Retrying forever hid the problem; a failed task is visible to an operator.                      |
