@@ -15,7 +15,21 @@ Traffic rule (cell reservations): a robot always holds the cell it's in, and mus
 next cell on its path before driving into it. Two robots can therefore never be in the same
 cell. If the next cell stays taken for a few seconds (someone parked, or a head-on meeting in
 an aisle), the robot replans around the cells other robots are holding. If there's no way
-around, it backs off for a random 1-3 s and tries again, which breaks symmetric standoffs.
+around, it backs off for a random 1-3 s and tries again.
+
+That rule never lets two robots collide, but on its own it doesn't guarantee progress: robots
+can wait on each other in a circle forever (a deadlock). The simplest case is a swap, which
+froze the deployed demo after hours of running: two robots meet in an aisle, each one cell
+short of its pickup spot, and each spot is the cell the other is standing on. Route planning
+can't help, because the goal itself is taken. So when a robot can't get round, it follows the
+chain of "who is waiting for whom". If the chain comes back to itself, the robots are
+deadlocked, and only one robot in the circle acts (if they all did, two robots would detour at
+once and meet head-on again in the next aisle): the lowest id among those able to make way. It
+takes a detour if there is one, or else steps aside (or backs up) into a free neighbouring cell,
+pausing there so the others go first; the rest of the circle waits for it. As a last resort, a
+robot that has waited GIVE_UP_AFTER seconds for other robots gives its task back (reported as
+failed, so the server requeues it) rather than wait forever. Waits for an injected obstacle
+don't count: those robots should stay put and raise a STUCK alarm.
 
 Faults (injected from the console in demo mode, or at random with --faults-per-hour) are
 modelled as physical causes, not as alarms: a failing bearing heats a motor, a dead access
@@ -55,6 +69,8 @@ SPECS: dict[Model, ModelSpec] = load_models()
 CHARGED = 90.0  # % : default end of a charge, if the task doesn't say
 LEAVE_STATION_AFTER = 2.0  # s idle before heading to park (or at least off a station)
 REPLAN_AFTER = 3.0  # s blocked before looking for another way round
+GIVE_UP_AFTER = 120.0  # s waiting on other robots before giving the task back
+YIELD_HOLD = 2.0  # s a robot that stepped aside waits there, so the others can go first
 MAX_PATH_POINTS = 64  # telemetry carries at most this many waypoints
 TAU_BATTERY = 400.0  # s, battery temperature time constant
 TAU_MOTOR = 150.0  # s, motor / joint temperature time constant
@@ -110,7 +126,10 @@ class Robot:
     path: list[Cell] = field(default_factory=list)
     legs: list[Leg] = field(default_factory=list)
     timer: float = 0.0  # seconds left in the current IDLE / WORKING period
-    blocked_for: float = 0.0
+    blocked_for: float = 0.0  # s blocked since the last replan
+    traffic_wait: float = 0.0  # s waiting on other robots since it last entered a cell
+    yield_at: Cell | None = None  # the cell it's stepping aside into, to break a deadlock
+    hold: float = 0.0  # s left waiting there before carrying on
     task: TaskAssignment | None = None
     tasks_done: int = 0
     before_pause: State = "IDLE"  # state to return to on RESUME
@@ -156,6 +175,7 @@ class Fleet:
         self.obstacle_timer = 0.0
         self.aps_down: dict[str, float] = {}  # access point id -> seconds until it's back
         self.reserved: dict[Cell, str] = {}  # cell -> id of the robot holding it
+        self.station_queue: dict[Cell, list[str]] = {}  # station -> robots waiting, in order
         self.events: list[TaskEvent] = []  # task reports waiting to be published
         self.now_ms = 0  # wall-clock time for messages; the caller sets it before each step
         self.robots: list[Robot] = []
@@ -326,6 +346,7 @@ class Fleet:
         if reason is not None:
             self._report(r, "failed", reason)
         r.task, r.legs, r.path = None, [], []  # finishes the cell it's entering, then stops
+        r.yield_at = None
         if r.state in ("WORKING", "CHARGING"):
             r.state, r.timer = "IDLE", LEAVE_STATION_AFTER
         if r.resume in ("NAVIGATING", "WORKING", "CHARGING"):
@@ -409,6 +430,40 @@ class Fleet:
     def _station_busy(self, c: Cell, rid: str) -> bool:
         return c in self._work_stations and self.reserved.get(c, rid) != rid
 
+    def _wait_for_station(self, r: Robot) -> bool:
+        """Must r, two cells from a station, wait its turn? Stations serve robots first come,
+        first served: r may go once the station is free and nobody queued before it. Without
+        the queue, whoever happened to be closest when the station freed got in, and a robot
+        approaching from the wrong side could wait through several others (long enough to
+        raise a false STUCK alarm)."""
+        if len(r.path) != 2 or r.path[1] not in self._work_stations:
+            return False
+        station = r.path[1]
+        queue = [q for q in self.station_queue.get(station, []) if self._queued_at(q, station)]
+        if not self._station_busy(station, r.id) and (not queue or queue[0] == r.id):
+            self.station_queue[station] = [q for q in queue if q != r.id]
+            return False
+        if r.id not in queue:
+            queue.append(r.id)
+        self.station_queue[station] = queue
+        return True
+
+    def _queued_at(self, rid: str, station: Cell) -> bool:
+        """Is the robot still waiting two cells back for this station? (It may have been
+        given other work, paused or crashed since it joined the queue.)"""
+        q = self._by_id[rid]
+        return (
+            q.state == "NAVIGATING"
+            and q.crashed == 0
+            and q.next_cell is None
+            and len(q.path) == 2
+            and q.path[1] == station
+        )
+
+    @cached_property
+    def _by_id(self) -> dict[str, Robot]:
+        return {r.id: r for r in self.robots}
+
     @cached_property
     def _work_stations(self) -> frozenset[Cell]:
         """Stations one robot uses at a time (admission control applies)."""
@@ -439,7 +494,7 @@ class Fleet:
         assert leg.cell is not None
         r.legs.pop(0)
         r.path = astar(r.cell, leg.cell, self.site.neighbors) or []
-        r.state, r.blocked_for = "NAVIGATING", 0.0
+        r.state, r.blocked_for, r.yield_at = "NAVIGATING", 0.0, None
         if not r.path and r.cell != leg.cell:  # unreachable: give the task back
             r.legs = []
             if r.task is not None:
@@ -454,6 +509,13 @@ class Fleet:
         r.waiting_on_obstacle = False
         while remaining > 1e-9:
             if r.next_cell is None:
+                if r.hold > 0:
+                    # Stepped aside to break a deadlock: let the others through first.
+                    # Without the pause it would take back the cell it just gave up on the
+                    # very same tick, before anyone else had a turn.
+                    r.hold = max(0.0, r.hold - remaining)
+                    r.speed = 0.0
+                    return False
                 if not r.path:
                     r.speed = 0.0
                     return True
@@ -464,7 +526,7 @@ class Fleet:
                     r.speed = 0.0
                     r.waiting_on_obstacle = True
                     return False
-                if len(r.path) == 2 and self._station_busy(r.path[1], r.id):
+                if self._wait_for_station(r):
                     # Station admission control: wait two cells back until the station is
                     # free, so the doorstep stays clear and the robot working there can leave.
                     # Without this, waiting robots surround a station and nobody can move.
@@ -473,11 +535,14 @@ class Fleet:
                 if not self._try_reserve(r, r.path[0]):
                     r.speed = 0.0
                     r.blocked_for += remaining
-                    if r.blocked_for >= REPLAN_AFTER:
+                    r.traffic_wait += remaining
+                    if r.traffic_wait >= GIVE_UP_AFTER:
+                        self._give_up(r)
+                    elif r.blocked_for >= REPLAN_AFTER:
                         self._replan_around_traffic(r)
                     return False
                 r.next_cell = r.path.pop(0)
-                r.blocked_for = 0.0
+                r.blocked_for = r.traffic_wait = 0.0
             tx, ty = center(r.next_cell)
             dist = math.hypot(tx - r.x, ty - r.y)
             # Accelerate toward max speed, but slow down in time to stop at the goal:
@@ -494,6 +559,8 @@ class Fleet:
                 self._release(r.cell, r.id)
                 r.cell, r.next_cell = r.next_cell, None
                 remaining -= dist / v
+                if r.cell == r.yield_at:
+                    r.yield_at, r.hold = None, YIELD_HOLD
             else:
                 r.x += (tx - r.x) / dist * v * remaining
                 r.y += (ty - r.y) / dist * v * remaining
@@ -503,15 +570,109 @@ class Fleet:
 
     def _replan_around_traffic(self, r: Robot) -> None:
         goal = r.path[-1] if r.path else r.cell
+        cycle = self._wait_cycle(r)
+        if cycle and r.id != self._makes_way(cycle):
+            # Deadlocked, and another robot in the circle will make way: wait for it. If both
+            # took a detour at once they'd just meet head-on again in the next aisle.
+            r.blocked_for = REPLAN_AFTER - self.rng.uniform(1, 3)
+            return
+        detour = self._detour(r)
+        if detour:
+            r.path, r.yield_at = detour, None
+            r.blocked_for = 0.0
+            self._others_hold(r, cycle)
+            return
+        if cycle and self._step_aside(r, goal):
+            self._others_hold(r, cycle)
+            return
+        # No way round right now. Back off for a random moment before trying again, so two
+        # robots blocking each other don't keep retrying in lockstep.
+        r.blocked_for = REPLAN_AFTER - self.rng.uniform(1, 3)
+
+    def _detour(self, r: Robot) -> list[Cell] | None:
+        """A route to r's goal around every cell other robots hold, if there is one."""
+        goal = r.path[-1] if r.path else r.cell
         occupied = {c for c, owner in self.reserved.items() if owner != r.id}
         detour = astar(r.cell, goal, self.site.neighbors, blocked=lambda c: c in occupied)
-        if detour and detour[0] not in occupied:
-            r.path = detour
-            r.blocked_for = 0.0
-        else:
-            # No way round right now. Back off for a random moment before trying again, so two
-            # robots blocking each other don't keep retrying in lockstep.
-            r.blocked_for = REPLAN_AFTER - self.rng.uniform(1, 3)
+        return detour if detour and detour[0] not in occupied else None
+
+    def _free_neighbours(self, r: Robot) -> list[Cell]:
+        """Cells r could step aside into. Never a station: a robot leaving one would just
+        step back in, and someone else is probably queuing for it."""
+        return [
+            n
+            for n in self.site.neighbors(r.cell)
+            if n not in self.reserved and n not in self.obstacles and n not in self._all_stations
+        ]
+
+    def _makes_way(self, cycle: list[str]) -> str:
+        """Which robot in a deadlock acts: the lowest id among those that can (with a detour
+        or a free cell to step into). A robot boxed in on all sides can't, so the next one
+        does. If none can, the lowest id keeps trying (the others may free up a cell)."""
+        for rid in sorted(cycle):
+            o = self._by_id[rid]
+            if self._free_neighbours(o) or self._detour(o):
+                return rid
+        return min(cycle)
+
+    def _others_hold(self, r: Robot, cycle: list[str]) -> None:
+        """r is making way in a deadlock: the rest of the circle restart their replan timers,
+        so they wait for r to clear rather than making way at the same moment. (r has only
+        picked its new route this tick and hasn't moved yet, so to them nothing has changed.)"""
+        for o in self.robots:
+            if o.id in cycle and o is not r:
+                o.blocked_for = 0.0
+
+    def _waiting_for(self, r: Robot) -> str | None:
+        """The robot holding the cell r is waiting to enter, if r is stopped in traffic.
+        Waiting for a busy station or for an obstacle isn't waiting on a robot: those robots
+        don't replan, so counting them in a circle would leave the rest waiting for them."""
+        if r.state != "NAVIGATING" or r.next_cell is not None or not r.path:
+            return None
+        if r.path[0] in self.obstacles:
+            return None
+        if len(r.path) == 2 and (
+            self._station_busy(r.path[1], r.id) or r.id in self.station_queue.get(r.path[1], [])
+        ):
+            return None
+        owner = self.reserved.get(r.path[0])
+        return owner if owner != r.id else None
+
+    def _wait_cycle(self, r: Robot) -> list[str]:
+        """Follow "r waits for A, A waits for B, ..." (a wait-for graph). Returns the robots in
+        the circle if the chain leads back to r (a deadlock), else an empty list. A chain that
+        ends at a robot that isn't waiting (working, charging, parked) isn't a deadlock: that
+        robot will move on by itself."""
+        chain = [r.id]
+        nxt = self._waiting_for(r)
+        while nxt is not None and nxt not in chain:
+            chain.append(nxt)
+            nxt = self._waiting_for(self._by_id[nxt])
+        return chain if nxt == r.id else []
+
+    def _step_aside(self, r: Robot, goal: Cell) -> bool:
+        """Yield in a deadlock: move into a free neighbouring cell (sideways, or back the way
+        it came), preferring one the robot it's facing doesn't need, then carry on to the goal
+        from there. Returns False if every neighbouring cell is taken."""
+        blocker = self._by_id[self._waiting_for(r) or r.id]
+        free = self._free_neighbours(r)
+        if not free:
+            return False
+        out_of_way = [n for n in free if n not in blocker.path] or free
+        side = self.rng.choice(sorted(out_of_way))
+        rest = astar(side, goal, self.site.neighbors) or []
+        r.path, r.yield_at = [side, *rest], side
+        r.blocked_for = 0.0
+        return True
+
+    def _give_up(self, r: Robot) -> None:
+        """Last resort after waiting GIVE_UP_AFTER seconds on other robots: hand the task back
+        (the server requeues it and may pick a robot that can get there) and go park. It
+        finishes nothing mid-cell: it's stopped at a cell centre, holding only that cell."""
+        self._drop_task(r, "blocked by traffic")
+        r.legs, r.path, r.parked_at, r.yield_at = [], [], None, None
+        r.state, r.timer = "IDLE", LEAVE_STATION_AFTER
+        r.blocked_for = r.traffic_wait = 0.0
 
     # --- reservations and chargers ------------------------------------------------------
 
@@ -637,8 +798,13 @@ class Fleet:
             elif req.fault == "ROBOT_CRASH":
                 r.crashed = CRASH_SECONDS
                 # A reboot loses the task. The robot can't say so (it's offline); the server
-                # notices it went offline and puts the task back in the queue.
+                # notices it went offline and puts the task back in the queue. It comes back up
+                # idle: left WORKING with no steps it would crash the loop, and left CHARGING
+                # it would sit on a charger the dispatcher believes is free.
                 r.task, r.legs, r.path = None, [], []
+                if r.state in ("WORKING", "CHARGING", "PAUSED"):
+                    r.state = "IDLE"
+                r.timer, r.resume, r.before_pause = LEAVE_STATION_AFTER, "IDLE", "IDLE"
             return f"{req.fault} on {r.id}"
 
         zone: str = req.zone or self.rng.choice(["A", "B", "C", "D"])
