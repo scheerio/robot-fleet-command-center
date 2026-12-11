@@ -78,7 +78,7 @@ export default function App() {
       />
       <KpiStrip />
       <main className="grid min-h-0 flex-1 grid-cols-[1fr_440px]">
-        <div className="grid min-h-0 grid-rows-[1fr_minmax(11rem,34%)]">
+        <div className="grid min-h-0 grid-rows-[1fr_minmax(10rem,28%)]">
           <div className="flex min-h-0 flex-col">
             <ReplayBar state={replay} now={now} onClose={closeReplay} />
             <div data-tour="map" className="relative min-h-0 flex-1">

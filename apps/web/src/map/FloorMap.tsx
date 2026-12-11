@@ -11,13 +11,15 @@ import {
   drawFloor,
   drawPath,
   drawRobot,
+  drawRobotLabel,
   fitView,
   labelBox,
   toFloor,
   type RobotDraw,
   type View,
 } from './draw';
-import { placeLabels } from './labels';
+import { placeLabels, type Box } from './labels';
+import { Legend } from './Legend';
 
 interface Props {
   store: FleetStore;
@@ -30,16 +32,30 @@ interface Props {
 /** Ring color for the robots a replay is about (accent: not an alarm color). */
 const FOCUS_COLOR = '#4fc3f7';
 
-/** Turn off the labels that would overlap; the selected and highlighted robots' labels win. */
-function declutter(view: View, robots: RobotDraw[], important: (id: string) => boolean): void {
-  const shown = placeLabels(
-    robots.map((r) => ({
+/**
+ * Turn off the labels that would overlap; the selected and highlighted robots' labels win, and
+ * a shown label counts the ones it hid ("A05 +2").
+ */
+function declutter(
+  view: View,
+  robots: RobotDraw[],
+  important: (id: string) => boolean,
+  fixed: readonly Box[],
+): void {
+  // The floor's own text (station ids) goes in first as fixed boxes, so robot labels never
+  // print over "PK-1". The selected robot's label still wins over everything else.
+  const shown = placeLabels([
+    ...fixed.map((b, i) => ({ id: `#${i}`, ...b, priority: 3 })),
+    ...robots.map((r) => ({
       id: r.id,
       ...labelBox(view, r),
-      priority: r.selected ? 2 : important(r.id) ? 1 : 0,
+      priority: r.selected ? 4 : important(r.id) ? 1 : 0,
     })),
-  );
-  for (const r of robots) r.label = shown.has(r.id);
+  ]);
+  for (const r of robots) {
+    r.label = shown.has(r.id);
+    r.more = shown.get(r.id) ?? 0;
+  }
 }
 
 /** Clicks within this distance of a robot select it. */
@@ -73,6 +89,7 @@ export function FloorMap({ store, replay = null, selectedId, onSelect }: Props) 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     let floor: HTMLCanvasElement | null = null;
+    let floorText: Box[] = [];
     let dpr = 1;
 
     const resize = () => {
@@ -89,7 +106,7 @@ export function FloorMap({ store, replay = null, selectedId, onSelect }: Props) 
       floor.height = canvas.height;
       const fctx = floor.getContext('2d')!;
       fctx.scale(dpr, dpr);
-      drawFloor(fctx, SITE, view);
+      floorText = drawFloor(fctx, SITE, view);
     };
     const observer = new ResizeObserver(resize);
     observer.observe(wrap);
@@ -131,8 +148,9 @@ export function FloorMap({ store, replay = null, selectedId, onSelect }: Props) 
         for (const r of robots) {
           if (player.focus.has(r.id)) drawAlarmRing(ctx, view, r, FOCUS_COLOR, false, now, true);
         }
-        declutter(view, robots, (id) => player.focus.has(id));
+        declutter(view, robots, (id) => player.focus.has(id), floorText);
         for (const r of robots) drawRobot(ctx, view, r);
+        for (const r of robots) drawRobotLabel(ctx, view, r);
         drawnRef.current = drawn;
         return;
       }
@@ -164,8 +182,9 @@ export function FloorMap({ store, replay = null, selectedId, onSelect }: Props) 
           drawAlarmRing(ctx, view, r, color, alarm.unacked, now, motion.matches);
         }
       }
-      declutter(view, robots, (id) => store.robotAlarms.has(id));
+      declutter(view, robots, (id) => store.robotAlarms.has(id), floorText);
       for (const r of robots) drawRobot(ctx, view, r);
+      for (const r of robots) drawRobotLabel(ctx, view, r);
       drawnRef.current = drawn;
     };
     raf = requestAnimationFrame(frame);
@@ -206,6 +225,7 @@ export function FloorMap({ store, replay = null, selectedId, onSelect }: Props) 
           e.currentTarget.style.cursor = robotAt(e.clientX, e.clientY) ? 'pointer' : 'default';
         }}
       />
+      <Legend />
     </div>
   );
 }

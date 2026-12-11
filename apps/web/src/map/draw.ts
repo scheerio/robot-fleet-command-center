@@ -1,6 +1,7 @@
 import type { Site } from '../contracts/site';
 import type { Telemetry } from '../contracts/ws';
 import { STATE_STYLE, type DisplayState } from '../fleet/states';
+import { cornerFor, type Box } from './labels';
 
 /** Maps floor metres to canvas pixels. y is flipped: north is up on screen. */
 export interface View {
@@ -10,7 +11,7 @@ export interface View {
   heightM: number;
 }
 
-export function fitView(site: Site, widthPx: number, heightPx: number, margin = 16): View {
+export function fitView(site: Site, widthPx: number, heightPx: number, margin = 8): View {
   const scale = Math.min(
     (widthPx - 2 * margin) / site.width_m,
     (heightPx - 2 * margin) / site.height_m,
@@ -37,7 +38,8 @@ const C = {
   floor: '#0e141b',
   wall: '#243040',
   zone: 'rgba(79, 195, 247, 0.035)',
-  zoneLabel: '#5b6878',
+  zoneLabel: '#7d8a9a',
+  plate: 'rgba(14, 20, 27, 0.85)', // behind area names, so racks and strips never show through
   rack: '#1c2836',
   rackEdge: '#2d3b4e',
   station: '#8b98a8',
@@ -47,24 +49,37 @@ const C = {
 };
 
 const ZONE_FONT = '600 12px system-ui, sans-serif';
+const ZONE_FONT_SMALL = '600 10px system-ui, sans-serif';
 const SMALL_FONT = '10px ui-monospace, Menlo, monospace';
+/** Below this many px per metre robots are too small to label (about a 1100 px wide map). */
+export const LABEL_MIN_SCALE = 9;
+const MORE_FONT = '9px ui-monospace, Menlo, monospace';
 
-/** The floor: zones, racks, parking, stations, chargers and Wi-Fi access points. */
-export function drawFloor(ctx: CanvasRenderingContext2D, site: Site, v: View): void {
+/**
+ * The floor: zones, racks, parking, stations, chargers and Wi-Fi access points. Returns the
+ * screen boxes of the text it drew (station ids, area names), so robot labels can stay off them.
+ */
+export function drawFloor(ctx: CanvasRenderingContext2D, site: Site, v: View): Box[] {
   const s = v.scale;
   const rect = (r: readonly number[]) => {
     const [x, y, w, h] = r as [number, number, number, number];
     const [sx, sy] = toScreen(v, x, y + h);
     return [sx, sy, w * s, h * s] as const;
   };
+  const box = (r: readonly number[]): Box => {
+    const [x, y, w, h] = rect(r);
+    return { x, y, w, h };
+  };
+  // Everything drawn on the floor, so the area names can be placed clear of it (see below).
+  const taken: Box[] = [];
+  const texts: Box[] = [];
+
   ctx.fillStyle = C.floor;
   ctx.fillRect(...rect([0, 0, site.width_m, site.height_m]));
   ctx.strokeStyle = C.wall;
   ctx.lineWidth = 2;
   ctx.strokeRect(...rect([0, 0, site.width_m, site.height_m]));
 
-  ctx.font = ZONE_FONT;
-  ctx.textBaseline = 'top';
   for (const z of site.zones) {
     const [x, y, w, h] = rect(z.rect);
     ctx.fillStyle = C.zone;
@@ -72,8 +87,6 @@ export function drawFloor(ctx: CanvasRenderingContext2D, site: Site, v: View): v
     ctx.strokeStyle = 'rgba(139, 152, 168, 0.12)';
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-    ctx.fillStyle = C.zoneLabel;
-    ctx.fillText(z.name, x + 6, y + 5);
   }
 
   for (const r of site.racks) {
@@ -82,12 +95,13 @@ export function drawFloor(ctx: CanvasRenderingContext2D, site: Site, v: View): v
     ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = C.rackEdge;
     ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    taken.push({ x, y, w, h });
   }
 
   ctx.font = SMALL_FONT;
   ctx.textBaseline = 'middle';
-  // Parking: where idle robots wait. Kept quiet (a faint strip, one tick per spot, a small P)
-  // so it never competes with robots or alarms.
+  // Parking: where idle robots wait. Kept quiet (a faint strip, one tick per spot; the legend
+  // names it) so it never competes with robots or alarms.
   for (const p of site.parking) {
     const [x, y, w, h] = rect(p.rect);
     ctx.fillStyle = 'rgba(139, 152, 168, 0.07)';
@@ -101,30 +115,44 @@ export function drawFloor(ctx: CanvasRenderingContext2D, site: Site, v: View): v
     }
     ctx.stroke();
     ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-    ctx.fillStyle = C.zoneLabel;
-    ctx.fillText('P', x + w + 4, y + h / 2); // a parking sign; the ids don't matter to operators
+    taken.push({ x: x - 2, y: y - 2, w: w + 4, h: h + 4 });
   }
-  ctx.textAlign = 'left';
+
+  // Stations: a square each. Chargers carry a bolt inside and their id to the right (inside the
+  // charging strip); the rest have their id centred above, clear of racks and walls (pick
+  // stations sit at rack ends, docks on the wall).
   for (const st of site.stations) {
     const [x, y] = toScreen(v, st.x, st.y);
-    const half = 0.45 * s;
-    if (st.kind === 'charger') {
-      ctx.strokeStyle = C.charger;
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(x - half, y - half, 2 * half, 2 * half);
-      ctx.fillStyle = C.charger;
-      ctx.fillText('⚡', x - half - 14, y);
+    const half = Math.max(4, 0.45 * s);
+    const charger = st.kind === 'charger';
+    ctx.strokeStyle = charger ? C.charger : C.station;
+    ctx.lineWidth = charger ? 1.5 : 1;
+    ctx.setLineDash(st.kind === 'dock' ? [3, 3] : []);
+    ctx.strokeRect(x - half, y - half, 2 * half, 2 * half);
+    ctx.setLineDash([]);
+    ctx.fillStyle = charger ? C.charger : C.station;
+    const tw = ctx.measureText(st.id).width;
+    if (charger) {
+      if (half >= 5) {
+        ctx.textAlign = 'center';
+        ctx.fillText('⚡', x, y + 0.5);
+      }
+      ctx.textAlign = 'left';
+      ctx.fillText(st.id, x + half + 4, y);
+      texts.push({ x: x + half + 3, y: y - 6, w: tw + 2, h: 12 });
+      taken.push({ x: x - half, y: y - half, w: 2 * half + 4 + tw, h: 2 * half });
     } else {
-      ctx.strokeStyle = C.station;
-      ctx.lineWidth = 1;
-      ctx.setLineDash(st.kind === 'dock' ? [3, 3] : []);
-      ctx.strokeRect(x - half, y - half, 2 * half, 2 * half);
-      ctx.setLineDash([]);
+      const ly = y - half - 7;
+      ctx.textAlign = 'center';
+      ctx.fillText(st.id, x, ly);
+      texts.push({ x: x - tw / 2 - 1, y: ly - 6, w: tw + 2, h: 12 });
+      taken.push({
+        x: x - Math.max(half, tw / 2),
+        y: ly - 6,
+        w: Math.max(2 * half, tw),
+        h: y + half - ly + 6,
+      });
     }
-    ctx.fillStyle = st.kind === 'charger' ? C.charger : C.station;
-    const labelX = st.kind === 'pick' ? x - half - 4 : x + half + 4;
-    ctx.textAlign = st.kind === 'pick' ? 'right' : 'left';
-    ctx.fillText(st.id, labelX, st.kind === 'pack' ? y - half - 6 : y);
   }
   ctx.textAlign = 'left';
 
@@ -141,7 +169,36 @@ export function drawFloor(ctx: CanvasRenderingContext2D, site: Site, v: View): v
     ctx.beginPath();
     ctx.arc(x, y, 1.8, 0, 2 * Math.PI);
     ctx.fill();
+    taken.push({ x: x - 9, y: y - 9, w: 18, h: 12 });
   }
+
+  // Area names last, each on a small plate in the first corner of its area that's clear of
+  // everything above. A name too wide for its area (the narrow charging strip on a small
+  // screen) drops to a smaller font, then to the area's short id, rather than run into the
+  // next area's name.
+  ctx.textBaseline = 'middle';
+  for (const z of site.zones) {
+    const area = box(z.rect);
+    let font = ZONE_FONT;
+    let text = z.name;
+    ctx.font = font;
+    if (ctx.measureText(text).width + 20 > area.w) {
+      font = ZONE_FONT_SMALL;
+      ctx.font = font;
+      if (ctx.measureText(text).width + 16 > area.w) text = z.id;
+    }
+    const w = ctx.measureText(text).width + 8;
+    const spot = cornerFor(area, w, 16, 3, taken);
+    texts.push(spot);
+    ctx.fillStyle = C.plate;
+    ctx.beginPath();
+    ctx.roundRect(spot.x, spot.y, spot.w, spot.h, 3);
+    ctx.fill();
+    ctx.fillStyle = C.zoneLabel;
+    ctx.font = font;
+    ctx.fillText(text, spot.x + 4, spot.y + spot.h / 2 + 0.5);
+  }
+  return texts;
 }
 
 export interface RobotDraw {
@@ -154,6 +211,8 @@ export interface RobotDraw {
   selected: boolean;
   /** Draw the id label (false when it would collide with another; see labels.ts). */
   label?: boolean;
+  /** How many nearby robots' labels were hidden in favour of this one ("A05 +2"). */
+  more?: number;
 }
 
 /** Screen box of a robot's label, for decluttering (matches where drawRobot puts it). */
@@ -165,7 +224,8 @@ export function labelBox(v: View, r: RobotDraw): { x: number; y: number; w: numb
   return { x: x - w / 2, y: y - size * 0.6 - 11, w, h: 12 };
 }
 
-/** A robot: square = tote AMR, circle = humanoid; a notch shows heading; fill shows state. */
+/** A robot: square = tote AMR, circle = humanoid; a notch shows heading; fill shows state. Its
+ * label is drawn separately (drawRobotLabel), after all robots. */
 export function drawRobot(ctx: CanvasRenderingContext2D, v: View, r: RobotDraw): void {
   const [x, y] = toScreen(v, r.x, r.y);
   const s = v.scale;
@@ -205,15 +265,38 @@ export function drawRobot(ctx: CanvasRenderingContext2D, v: View, r: RobotDraw):
     ctx.fill();
   }
   ctx.restore();
+}
 
-  if (s >= 11 && r.label !== false) {
-    ctx.font = SMALL_FONT;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.fillStyle = r.selected ? C.text : 'rgba(230, 237, 243, 0.7)';
-    ctx.fillText(shortId(r.id), x, y - size * 0.6);
+/**
+ * A robot's id label ("A05", "+2" when it stands for hidden neighbours). Drawn in a second pass,
+ * after every robot body, so no robot covers another's label; a dark outline keeps the text
+ * readable where it crosses a robot or a rack.
+ */
+export function drawRobotLabel(ctx: CanvasRenderingContext2D, v: View, r: RobotDraw): void {
+  if (v.scale < LABEL_MIN_SCALE || r.label === false) return;
+  const [x, y] = toScreen(v, r.x, r.y);
+  const top = y - (r.model === 'AMR' ? 0.82 : 0.78) * v.scale * 0.6;
+  const id = shortId(r.id);
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = C.floor;
+  ctx.font = SMALL_FONT;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.strokeText(id, x, top);
+  ctx.fillStyle = r.selected ? C.text : 'rgba(230, 237, 243, 0.75)';
+  ctx.fillText(id, x, top);
+  if (r.more) {
     ctx.textAlign = 'left';
+    ctx.font = MORE_FONT;
+    const more = `+${r.more}`;
+    const mx = x + id.length * 3 + 2;
+    ctx.strokeText(more, mx, top);
+    ctx.fillStyle = 'rgba(230, 237, 243, 0.5)';
+    ctx.fillText(more, mx, top);
   }
+  ctx.restore();
 }
 
 /**

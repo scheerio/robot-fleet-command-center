@@ -82,9 +82,9 @@ export function TopBar(props: Props) {
         {Number.isFinite(latencyP50) && (
           <span
             className="font-mono text-muted"
-            title="Robot publish → browser receive, over the last 300 messages"
+            title="Latency, robot publish → browser receive, over the last 300 messages"
           >
-            latency p50 {latencyP50.toFixed(0)} ms · p95 {latencyP95.toFixed(0)} ms
+            p50 {latencyP50.toFixed(0)} · p95 {latencyP95.toFixed(0)} ms
           </span>
         )}
         <span role="status" className="flex items-center gap-1.5">
